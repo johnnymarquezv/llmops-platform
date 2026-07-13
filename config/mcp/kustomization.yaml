@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+configMapGenerator:
+  - name: mcp-knowledge-corpus
+    files:
+      - knowledge-corpus.json
+
+generatorOptions:
+  disableNameSuffixHash: true
+  labels:
+    app.kubernetes.io/name: mcp-knowledge
+    app.kubernetes.io/component: mcp

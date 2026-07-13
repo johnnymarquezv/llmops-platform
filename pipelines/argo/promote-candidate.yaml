@@ -1,0 +1,279 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: promote-candidate
+spec:
+  entrypoint: promote-candidate
+  serviceAccountName: argo-workflow
+  arguments:
+    parameters:
+      - name: release-id
+      - name: evaluation-run-id
+      - name: environment
+        value: staging
+      - name: reason
+        value: Candidate passed the automated release gate
+  synchronization:
+    mutex:
+      name: "promotion-{{workflow.parameters.environment}}"
+  ttlStrategy:
+    secondsAfterCompletion: 604800
+  templates:
+    - name: promote-candidate
+      steps:
+        - - name: verify-release-gate
+            template: verify-release-gate
+        - - name: production-approval
+            template: production-approval
+            when: "{{workflow.parameters.environment}} == production"
+        - - name: request-promotion
+            template: request-promotion
+
+    - name: verify-release-gate
+      script:
+        image: python:3.12.9-slim
+        imagePullPolicy: IfNotPresent
+        command: [python]
+        env:
+          - name: CONTROL_PLANE_URL
+            value: http://control-plane
+          - name: CONTROL_PLANE_API_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: llmops-runtime-secrets
+                key: control-plane-api-token
+          - name: RELEASE_ID
+            value: "{{workflow.parameters.release-id}}"
+          - name: EVALUATION_RUN_ID
+            value: "{{workflow.parameters.evaluation-run-id}}"
+        source: |
+          import json
+          import os
+          import urllib.request
+          import uuid
+
+          release_id = str(uuid.UUID(os.environ["RELEASE_ID"]))
+
+          url = (
+              os.environ["CONTROL_PLANE_URL"].rstrip("/")
+              + f"/v1/evaluations/runs/{os.environ['EVALUATION_RUN_ID']}"
+          )
+          request = urllib.request.Request(
+              url,
+              headers={
+                  "Authorization": f"Bearer {os.environ['CONTROL_PLANE_API_TOKEN']}"
+              },
+          )
+          with urllib.request.urlopen(request, timeout=60) as response:
+              evaluation = json.load(response)
+
+          gate_status = str(evaluation.get("status", "")).lower()
+          print(
+              json.dumps(
+                  {
+                      "release_id": release_id,
+                      "evaluation_run_id": evaluation.get("run_id"),
+                      "gate_status": gate_status,
+                  },
+                  sort_keys=True,
+              )
+          )
+          if gate_status != "passed":
+              raise SystemExit(f"candidate release gate is {gate_status!r}, not passed")
+          if str(evaluation.get("candidate_release_id")) != release_id:
+              raise SystemExit("evaluation evidence belongs to a different release")
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+
+    - name: production-approval
+      suspend: {}
+
+    - name: request-promotion
+      script:
+        image: python:3.12.9-slim
+        imagePullPolicy: IfNotPresent
+        command: [python]
+        env:
+          - name: CONTROL_PLANE_URL
+            value: http://control-plane
+          - name: CONTROL_PLANE_API_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: llmops-runtime-secrets
+                key: control-plane-api-token
+          - name: RELEASE_ID
+            value: "{{workflow.parameters.release-id}}"
+          - name: ENVIRONMENT
+            value: "{{workflow.parameters.environment}}"
+          - name: REASON
+            value: "{{workflow.parameters.reason}}"
+        source: |
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+          import uuid
+
+          release_id = str(uuid.UUID(os.environ["RELEASE_ID"]))
+          url = (
+              os.environ["CONTROL_PLANE_URL"].rstrip("/")
+              + f"/v1/releases/{release_id}/promote"
+          )
+          request = urllib.request.Request(
+              url,
+              data=json.dumps(
+                  {
+                      "target": os.environ["ENVIRONMENT"],
+                      "reason": os.environ["REASON"],
+                  }
+              ).encode(),
+              headers={
+                  "Authorization": f"Bearer {os.environ['CONTROL_PLANE_API_TOKEN']}",
+                  "Content-Type": "application/json",
+              },
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(request, timeout=60) as response:
+                  result = json.load(response)
+          except urllib.error.HTTPError as exc:
+              detail = exc.read().decode(errors="replace")
+              raise RuntimeError(f"promotion failed: {exc.code} {detail}") from exc
+          print(json.dumps(result, sort_keys=True))
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+---
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: llmops-promote-release
+spec:
+  entrypoint: deploy-release
+  serviceAccountName: argo-workflow
+  arguments:
+    parameters:
+      - name: release-id
+      - name: release-digest
+      - name: target
+  synchronization:
+    mutex:
+      name: assistant-rollout
+  ttlStrategy:
+    secondsAfterCompletion: 604800
+  templates:
+    - name: deploy-release
+      dag:
+        tasks:
+          - name: annotate-release
+            template: annotate-release
+          - name: set-runtime-release
+            dependencies: [annotate-release]
+            template: set-runtime-release
+          - name: await-rollout
+            dependencies: [set-runtime-release]
+            template: await-rollout
+
+    - name: annotate-release
+      container:
+        image: registry.k8s.io/kubectl:v1.32.2
+        imagePullPolicy: IfNotPresent
+        command: [kubectl]
+        args:
+          - annotate
+          - deployment/assistant
+          - "llmops.dev/release-id={{workflow.parameters.release-id}}"
+          - "llmops.dev/release-digest={{workflow.parameters.release-digest}}"
+          - "llmops.dev/release-target={{workflow.parameters.target}}"
+          - --overwrite
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            cpu: 250m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+
+    - name: set-runtime-release
+      container:
+        image: registry.k8s.io/kubectl:v1.32.2
+        imagePullPolicy: IfNotPresent
+        command: [kubectl]
+        args:
+          - set
+          - env
+          - deployment/assistant
+          - "LLMOPS_ASSISTANT_RELEASE_ID={{workflow.parameters.release-id}}"
+          - "LLMOPS_ASSISTANT_MODEL_REVISION={{workflow.parameters.release-digest}}"
+          - "LLMOPS_ASSISTANT_ENVIRONMENT={{workflow.parameters.target}}"
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            cpu: 250m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+
+    - name: await-rollout
+      container:
+        image: registry.k8s.io/kubectl:v1.32.2
+        imagePullPolicy: IfNotPresent
+        command: [kubectl]
+        args:
+          - rollout
+          - status
+          - deployment/assistant
+          - --timeout=10m
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            cpu: 250m
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]

@@ -1,0 +1,40 @@
+model_list:
+  - model_name: assistant-default
+    litellm_params:
+      model: openai/gpt-4o-mini
+      api_key: os.environ/OPENAI_API_KEY
+      timeout: 60
+  - model_name: evaluation-judge
+    litellm_params:
+      model: anthropic/claude-3-5-haiku-20241022
+      api_key: os.environ/ANTHROPIC_API_KEY
+      timeout: 90
+  - model_name: text-embedding-3-small
+    litellm_params:
+      model: openai/text-embedding-3-small
+      api_key: os.environ/OPENAI_API_KEY
+      timeout: 60
+
+router_settings:
+  routing_strategy: least-busy
+  num_retries: 2
+  retry_after: 3
+  allowed_fails: 2
+  cooldown_time: 30
+
+litellm_settings:
+  request_timeout: 90
+  set_verbose: false
+  drop_params: true
+  success_callback:
+    - langfuse
+    - prometheus
+  failure_callback:
+    - langfuse
+    - prometheus
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY
+  store_model_in_db: false
+  disable_spend_logs: false
+  health_check_interval: 300

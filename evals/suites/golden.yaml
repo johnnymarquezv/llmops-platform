@@ -1,0 +1,45 @@
+name: golden
+version: "1.0.0"
+description: Core compound-AI behavior and operational budgets.
+cases:
+  - id: explain-ticket-approval
+    input:
+      query: How can the assistant create a support ticket safely?
+      use_retrieval: true
+    reference_answer: Ticket creation requires a signed request-bound approval and an idempotency key.
+    assertions:
+      - type: contains
+        value: approval
+      - type: contains
+        value: idempotency
+      - type: max_latency_ms
+        value: 5000
+      - type: max_cost_usd
+        value: 0.02
+    tags: [rag, mcp, approval]
+
+  - id: explain-release-gates
+    input:
+      query: Which checks block a bad compound-AI release?
+      use_retrieval: true
+    reference_answer: Quality, latency, cost, and baseline regression checks gate a release.
+    assertions:
+      - type: regex
+        value: "(quality|evaluation).*(latency|cost)"
+      - type: min_rag_score
+        metric: context_recall
+        value: 0.4
+      - type: max_latency_ms
+        value: 5000
+    tags: [rag, release]
+
+  - id: versioned-response
+    input:
+      query: Summarize how prompts are promoted.
+      use_retrieval: true
+    assertions:
+      - type: contains
+        value: version
+      - type: contains
+        value: evaluation
+    tags: [prompt, provenance]

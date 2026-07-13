@@ -1,0 +1,665 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: control-plane
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: assistant
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: evaluator
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mcp-knowledge
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: mcp-tickets
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: mcp-tickets-data
+  labels:
+    app.kubernetes.io/name: mcp-tickets
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: control-plane
+  labels:
+    app.kubernetes.io/name: control-plane
+    app.kubernetes.io/component: control-plane
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: control-plane
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: control-plane
+        app.kubernetes.io/component: control-plane
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: control-plane
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: migrate
+          image: ghcr.io/example-org/llmops-control-plane:0.1.0
+          imagePullPolicy: IfNotPresent
+          command: ["python", "-c"]
+          args:
+            - |
+              import asyncio
+              import os
+              import subprocess
+
+              import asyncpg
+
+              async def migrate() -> None:
+                  dsn = os.environ["DATABASE_URL"].replace(
+                      "postgresql+asyncpg://",
+                      "postgresql://",
+                      1,
+                  )
+                  connection = await asyncpg.connect(dsn)
+                  try:
+                      await connection.execute(
+                          "SELECT pg_advisory_lock(hashtext('llmops-control-plane-migrations'))"
+                      )
+                      subprocess.run(
+                          [
+                              "alembic",
+                              "-c",
+                              "services/control-plane/alembic.ini",
+                              "upgrade",
+                              "head",
+                          ],
+                          check=True,
+                      )
+                  finally:
+                      await connection.execute(
+                          "SELECT pg_advisory_unlock(hashtext('llmops-control-plane-migrations'))"
+                      )
+                      await connection.close()
+
+              asyncio.run(migrate())
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: control-plane-database-url
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      containers:
+        - name: control-plane
+          image: ghcr.io/example-org/llmops-control-plane:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: llmops-runtime
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: control-plane
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: control-plane-database-url
+            - name: REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: valkey-url
+            - name: EVALUATOR_BROKER_URL
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: evaluator-broker-url
+            - name: EVALUATOR_RESULT_BACKEND
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: evaluator-result-backend
+            - name: BOOTSTRAP_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: bootstrap-admin-key
+            - name: LITELLM_MASTER_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: litellm-master-key
+            - name: LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: langfuse-public-key
+            - name: LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: langfuse-secret-key
+            - name: MLFLOW_TRACKING_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: mlflow-api-token
+                  optional: true
+            - name: QDRANT_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: qdrant-api-key
+            - name: ARGO_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: argo-token
+                  optional: true
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 2
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: "1"
+              memory: 768Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: control-plane
+  labels:
+    app.kubernetes.io/name: control-plane
+spec:
+  selector:
+    app.kubernetes.io/name: control-plane
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: assistant
+  labels:
+    app.kubernetes.io/name: assistant
+    app.kubernetes.io/component: application
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: assistant
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: assistant
+        app.kubernetes.io/component: application
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: assistant
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: assistant
+          image: ghcr.io/example-org/llmops-assistant:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: llmops-runtime
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: assistant
+            - name: LLMOPS_ASSISTANT_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: assistant-api-key
+            - name: LLMOPS_ASSISTANT_LITELLM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: litellm-master-key
+            - name: LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: langfuse-public-key
+            - name: LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: langfuse-secret-key
+            - name: LLMOPS_ASSISTANT_QDRANT_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: qdrant-api-key
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 2
+          resources:
+            requests:
+              cpu: 200m
+              memory: 384Mi
+            limits:
+              cpu: "2"
+              memory: 1536Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: assistant
+  labels:
+    app.kubernetes.io/name: assistant
+spec:
+  selector:
+    app.kubernetes.io/name: assistant
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: evaluator
+  labels:
+    app.kubernetes.io/name: evaluator
+    app.kubernetes.io/component: evaluation
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: evaluator
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: evaluator
+        app.kubernetes.io/component: evaluation
+    spec:
+      serviceAccountName: evaluator
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: evaluator
+          image: ghcr.io/example-org/llmops-evaluator:0.1.0
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: llmops-runtime
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: evaluator
+            - name: LLMOPS_EVALUATOR_BROKER_URL
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: evaluator-broker-url
+            - name: LLMOPS_EVALUATOR_RESULT_BACKEND
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: evaluator-result-backend
+            - name: LANGFUSE_PUBLIC_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: langfuse-public-key
+            - name: LANGFUSE_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: langfuse-secret-key
+          startupProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import os; os.kill(1, 0)"
+            failureThreshold: 12
+            periodSeconds: 5
+          readinessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import os; os.kill(1, 0)"
+            periodSeconds: 20
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - "import os; os.kill(1, 0)"
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 200m
+              memory: 384Mi
+            limits:
+              cpu: "2"
+              memory: 2Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-knowledge
+  labels:
+    app.kubernetes.io/name: mcp-knowledge
+    app.kubernetes.io/component: mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-knowledge
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mcp-knowledge
+        app.kubernetes.io/component: mcp
+    spec:
+      serviceAccountName: mcp-knowledge
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp-knowledge
+          image: ghcr.io/example-org/llmops-mcp-knowledge:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: llmops-runtime
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: mcp-knowledge
+          startupProbe:
+            tcpSocket:
+              port: http
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: corpus
+              mountPath: /data/knowledge-corpus.json
+              subPath: knowledge-corpus.json
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: corpus
+          configMap:
+            name: mcp-knowledge-corpus
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-knowledge
+  labels:
+    app.kubernetes.io/name: mcp-knowledge
+spec:
+  selector:
+    app.kubernetes.io/name: mcp-knowledge
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mcp-tickets
+  labels:
+    app.kubernetes.io/name: mcp-tickets
+    app.kubernetes.io/component: mcp
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mcp-tickets
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mcp-tickets
+        app.kubernetes.io/component: mcp
+    spec:
+      serviceAccountName: mcp-tickets
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: mcp-tickets
+          image: ghcr.io/example-org/llmops-mcp-tickets:0.1.0
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: llmops-runtime
+          env:
+            - name: OTEL_SERVICE_NAME
+              value: mcp-tickets
+            - name: LLMOPS_TICKETS_APPROVAL_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: llmops-runtime-secrets
+                  key: mcp-ticket-signing-key
+          startupProbe:
+            tcpSocket:
+              port: http
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 96Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: mcp-tickets-data
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mcp-tickets
+  labels:
+    app.kubernetes.io/name: mcp-tickets
+spec:
+  selector:
+    app.kubernetes.io/name: mcp-tickets
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

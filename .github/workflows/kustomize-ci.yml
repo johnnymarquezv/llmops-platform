@@ -1,0 +1,160 @@
+name: Kustomize CI
+
+on:
+  pull_request:
+    paths:
+      - "deploy/k8s/**"
+      - "config/**"
+      - "pipelines/**"
+      - ".github/workflows/kustomize-ci.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "deploy/k8s/**"
+      - "config/**"
+      - "pipelines/**"
+      - ".github/workflows/kustomize-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kustomize-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  render:
+    name: Render and schema-check manifests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      KUSTOMIZE_VERSION: "5.8.1"
+      KUBECONFORM_VERSION: "0.8.0"
+      KUBERNETES_SCHEMA_VERSION: "1.32.0"
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install pinned validators
+        run: |
+          set -euo pipefail
+          install_dir="${RUNNER_TEMP}/llmops-tools"
+          mkdir -p "${install_dir}"
+
+          kustomize_archive="kustomize_v${KUSTOMIZE_VERSION}_linux_amd64.tar.gz"
+          curl --retry 3 --fail --silent --show-error --location \
+            "https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv${KUSTOMIZE_VERSION}/${kustomize_archive}" \
+            --output "${RUNNER_TEMP}/${kustomize_archive}"
+          echo "029a7f0f4e1932c52a0476cf02a0fd855c0bb85694b82c338fc648dcb53a819d  ${RUNNER_TEMP}/${kustomize_archive}" \
+            | sha256sum --check --strict
+          tar -xzf "${RUNNER_TEMP}/${kustomize_archive}" -C "${install_dir}"
+
+          kubeconform_archive="kubeconform-linux-amd64.tar.gz"
+          curl --retry 3 --fail --silent --show-error --location \
+            "https://github.com/yannh/kubeconform/releases/download/v${KUBECONFORM_VERSION}/${kubeconform_archive}" \
+            --output "${RUNNER_TEMP}/${kubeconform_archive}"
+          echo "9bc2bffbf71f261128533edaf912153948b7ff238f9a531ae6d34466ec287883  ${RUNNER_TEMP}/${kubeconform_archive}" \
+            | sha256sum --check --strict
+          tar -xzf "${RUNNER_TEMP}/${kubeconform_archive}" -C "${install_dir}" kubeconform
+
+          echo "${install_dir}" >> "${GITHUB_PATH}"
+
+      - name: Render every Kustomization
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          workspace = Path(os.environ["GITHUB_WORKSPACE"])
+          output_dir = Path(os.environ["RUNNER_TEMP"]) / "rendered-manifests"
+          output_dir.mkdir(parents=True, exist_ok=True)
+          names = {"kustomization.yaml", "kustomization.yml"}
+          search_roots = [
+              workspace / "deploy" / "k8s",
+              workspace / "config",
+              workspace / "pipelines",
+          ]
+          candidates = sorted(
+              path
+              for search_root in search_roots
+              if search_root.exists()
+              for path in search_root.rglob("*")
+              if path.is_file() and path.name.lower() in names
+          )
+          roots = [
+              path
+              for path in candidates
+              if not any(
+                  line.strip().lower() == "kind: component"
+                  for line in path.read_text(encoding="utf-8").splitlines()
+              )
+          ]
+          if not roots:
+              raise SystemExit(
+                  "No Kustomization files were found beneath deploy/k8s, config, or pipelines"
+              )
+
+          remote_resource = re.compile(
+              r"^\s*-\s*(?:https?://|git::|github\.com/|\S+\.git//)",
+              re.IGNORECASE,
+          )
+          for path in candidates:
+              lines = path.read_text(encoding="utf-8").splitlines()
+              if any(remote_resource.match(line) for line in lines):
+                  raise SystemExit(
+                      f"{path.relative_to(workspace)} uses a remote Kustomize dependency; "
+                      "vendor and review it before CI"
+                  )
+
+          for path in roots:
+              relative_dir = path.parent.relative_to(workspace)
+              slug = "-".join(relative_dir.parts)
+              rendered = output_dir / f"{slug}.yaml"
+              print(f"Rendering {relative_dir}")
+              with rendered.open("wb") as stream:
+                  subprocess.run(
+                      [
+                          "kustomize",
+                          "build",
+                          "--load-restrictor",
+                          "LoadRestrictionsRootOnly",
+                          str(path.parent),
+                      ],
+                      check=True,
+                      stdout=stream,
+                  )
+              if rendered.stat().st_size == 0:
+                  raise SystemExit(f"{relative_dir} rendered no Kubernetes resources")
+              subprocess.run(
+                  [
+                      "kubeconform",
+                      "-strict",
+                      "-summary",
+                      "-ignore-missing-schemas",
+                      "-kubernetes-version",
+                      os.environ["KUBERNETES_SCHEMA_VERSION"],
+                      str(rendered),
+                  ],
+                  check=True,
+              )
+          PY
+
+      - name: Upload rendered manifests
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rendered-manifests-${{ github.run_id }}
+          path: ${{ runner.temp }}/rendered-manifests
+          if-no-files-found: warn
+          retention-days: 7

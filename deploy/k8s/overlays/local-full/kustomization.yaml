@@ -1,0 +1,30 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: llmops
+
+resources:
+  - ../local-core
+  - ../../../../pipelines/argo
+  - ingress.yaml
+
+components:
+  - ../../components/observability
+  - ../../components/orchestration
+
+patches:
+  - target:
+      version: v1
+      kind: ConfigMap
+      name: llmops-runtime
+    patch: |-
+      - op: replace
+        path: /data/OTEL_EXPORTER_OTLP_ENDPOINT
+        value: http://otel-collector:4318/v1/traces
+      - op: replace
+        path: /data/LLMOPS_ASSISTANT_OTEL_EXPORTER_OTLP_ENDPOINT
+        value: http://otel-collector:4318/v1/traces
+
+commonAnnotations:
+  llmops.dev/observability: enabled
+  llmops.dev/orchestration: enabled

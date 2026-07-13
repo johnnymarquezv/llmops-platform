@@ -1,0 +1,14 @@
+[project]
+name = "llmops-contracts"
+version = "0.1.0"
+description = "Shared schemas for the LLMOps platform"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "jsonschema",
+  "pydantic",
+  "pyyaml",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

@@ -1,0 +1,307 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argo-workflows-controller
+automountServiceAccountToken: true
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argo-server
+automountServiceAccountToken: true
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: argo-workflow
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argo-workflows-controller
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources:
+      - cronworkflows
+      - cronworkflows/finalizers
+      - cronworkflows/status
+      - workflowartifactgctasks
+      - workflows
+      - workflows/finalizers
+      - workflows/status
+      - workflowtaskresults
+      - workflowtasksets
+      - workflowtasksets/finalizers
+      - workflowtasksets/status
+      - workflowtemplates
+    verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
+  - apiGroups: [""]
+    resources:
+      - configmaps
+      - events
+      - persistentvolumeclaims
+      - pods
+      - pods/exec
+      - pods/log
+      - serviceaccounts
+    verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
+  - apiGroups: [""]
+    resources:
+      - secrets
+    verbs: ["get"]
+  - apiGroups: ["coordination.k8s.io"]
+    resources:
+      - leases
+    verbs: ["create", "get", "patch", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-workflows-controller
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: argo-workflows-controller
+subjects:
+  - kind: ServiceAccount
+    name: argo-workflows-controller
+  - kind: ServiceAccount
+    name: argo-server
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: argo-workflow-executor
+rules:
+  - apiGroups: ["argoproj.io"]
+    resources:
+      - workflowtaskresults
+    verbs: ["create", "get", "patch", "update"]
+  - apiGroups: ["argoproj.io"]
+    resources:
+      - workflows
+    verbs: ["get", "patch"]
+  - apiGroups: [""]
+    resources:
+      - configmaps
+      - secrets
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources:
+      - deployments
+    verbs: ["get", "patch", "update", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: argo-workflow-executor
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: argo-workflow-executor
+subjects:
+  - kind: ServiceAccount
+    name: argo-workflow
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: workflow-controller-configmap
+data:
+  artifactRepository: |
+    archiveLogs: true
+    s3:
+      endpoint: minio:9000
+      bucket: argo-artifacts
+      insecure: true
+      accessKeySecret:
+        name: llmops-runtime-secrets
+        key: object-store-access-key
+      secretKeySecret:
+        name: llmops-runtime-secrets
+        key: object-store-secret-key
+  executor: |
+    imagePullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        cpu: 500m
+        memory: 256Mi
+  workflowDefaults: |
+    metadata:
+      labels:
+        app.kubernetes.io/part-of: llmops-platform
+    spec:
+      serviceAccountName: argo-workflow
+      ttlStrategy:
+        secondsAfterCompletion: 86400
+      podGC:
+        strategy: OnWorkflowCompletion
+        deleteDelayDuration: 10m
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argo-workflows-controller
+  labels:
+    app.kubernetes.io/name: argo-workflows-controller
+    app.kubernetes.io/component: orchestration
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argo-workflows-controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: argo-workflows-controller
+        app.kubernetes.io/component: orchestration
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9090"
+        prometheus.io/path: "/metrics"
+    spec:
+      serviceAccountName: argo-workflows-controller
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: controller
+          image: quay.io/argoproj/workflow-controller:v3.6.5
+          imagePullPolicy: IfNotPresent
+          command:
+            - workflow-controller
+          args:
+            - --configmap
+            - workflow-controller-configmap
+            - --executor-image
+            - quay.io/argoproj/argoexec:v3.6.5
+            - --namespaced
+          env:
+            - name: LEADER_ELECTION_IDENTITY
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+          ports:
+            - name: metrics
+              containerPort: 9090
+            - name: health
+              containerPort: 6060
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: argo-server
+  labels:
+    app.kubernetes.io/name: argo-server
+    app.kubernetes.io/component: orchestration
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: argo-server
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: argo-server
+        app.kubernetes.io/component: orchestration
+    spec:
+      serviceAccountName: argo-server
+      automountServiceAccountToken: true
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: server
+          image: quay.io/argoproj/argocli:v3.6.5
+          imagePullPolicy: IfNotPresent
+          args:
+            - server
+            - --auth-mode=server
+            - --secure=false
+            - --namespaced
+          ports:
+            - name: http
+              containerPort: 2746
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            failureThreshold: 30
+            periodSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: argo-server
+  labels:
+    app.kubernetes.io/name: argo-server
+spec:
+  selector:
+    app.kubernetes.io/name: argo-server
+  ports:
+    - name: http
+      port: 2746
+      targetPort: http

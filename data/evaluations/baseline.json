@@ -1,0 +1,14 @@
+{
+  "metric_scores": {
+    "assertion.contains": 1.0,
+    "assertion.max_cost_usd": 1.0,
+    "assertion.max_latency_ms": 1.0,
+    "rag.context_recall": 0.72,
+    "rag.groundedness": 0.78
+  },
+  "average_latency_ms": 1450.0,
+  "average_cost_usd": 0.0042,
+  "max_quality_regression_percent": 5.0,
+  "max_latency_increase_percent": 10.0,
+  "max_cost_increase_percent": 10.0
+}

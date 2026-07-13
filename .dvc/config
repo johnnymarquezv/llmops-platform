@@ -1,0 +1,5 @@
+[core]
+    remote = artifacts
+['remote "artifacts"']
+    url = s3://llmops-data/dvc
+    endpointurl = http://minio.llmops.svc.cluster.local:9000

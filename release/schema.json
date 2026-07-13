@@ -1,0 +1,434 @@
+{
+  "$defs": {
+    "Approval": {
+      "additionalProperties": false,
+      "properties": {
+        "evidence_digest": {
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "title": "Evidence Digest",
+          "type": "string"
+        },
+        "principal": {
+          "title": "Principal",
+          "type": "string"
+        },
+        "role": {
+          "title": "Role",
+          "type": "string"
+        },
+        "timestamp": {
+          "format": "date-time",
+          "title": "Timestamp",
+          "type": "string"
+        }
+      },
+      "required": [
+        "principal",
+        "role",
+        "timestamp",
+        "evidence_digest"
+      ],
+      "title": "Approval",
+      "type": "object"
+    },
+    "DigestRef": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "title": "Digest",
+          "type": "string"
+        },
+        "uri": {
+          "title": "Uri",
+          "type": "string"
+        }
+      },
+      "required": [
+        "uri",
+        "digest"
+      ],
+      "title": "DigestRef",
+      "type": "object"
+    },
+    "EvaluationEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "$ref": "#/$defs/DigestRef"
+        },
+        "dataset": {
+          "$ref": "#/$defs/DigestRef"
+        },
+        "metrics": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "title": "Metrics",
+          "type": "object"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "run_id": {
+          "title": "Run Id",
+          "type": "string"
+        },
+        "suite": {
+          "title": "Suite",
+          "type": "string"
+        },
+        "suite_version": {
+          "title": "Suite Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "suite",
+        "suite_version",
+        "dataset",
+        "run_id",
+        "artifact",
+        "passed"
+      ],
+      "title": "EvaluationEvidence",
+      "type": "object"
+    },
+    "ModelRef": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DigestRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "model": {
+          "title": "Model",
+          "type": "string"
+        },
+        "parameters": {
+          "additionalProperties": true,
+          "title": "Parameters",
+          "type": "object"
+        },
+        "provider": {
+          "title": "Provider",
+          "type": "string"
+        },
+        "revision": {
+          "title": "Revision",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "model",
+        "revision"
+      ],
+      "title": "ModelRef",
+      "type": "object"
+    },
+    "PolicyRef": {
+      "additionalProperties": false,
+      "properties": {
+        "digest": {
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "title": "Digest",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "digest"
+      ],
+      "title": "PolicyRef",
+      "type": "object"
+    },
+    "PromptRef": {
+      "additionalProperties": false,
+      "properties": {
+        "content_digest": {
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "title": "Content Digest",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "output_schema_digest": {
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "title": "Output Schema Digest",
+          "type": "string"
+        },
+        "version": {
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "label",
+        "content_digest",
+        "output_schema_digest"
+      ],
+      "title": "PromptRef",
+      "type": "object"
+    },
+    "ReleaseStage": {
+      "enum": [
+        "candidate",
+        "approved",
+        "staging",
+        "canary",
+        "production",
+        "retired"
+      ],
+      "title": "ReleaseStage",
+      "type": "string"
+    },
+    "RetrievalRef": {
+      "additionalProperties": false,
+      "properties": {
+        "chunker_version": {
+          "title": "Chunker Version",
+          "type": "string"
+        },
+        "collection": {
+          "title": "Collection",
+          "type": "string"
+        },
+        "collection_snapshot": {
+          "title": "Collection Snapshot",
+          "type": "string"
+        },
+        "corpus": {
+          "$ref": "#/$defs/DigestRef"
+        },
+        "embedding_model": {
+          "$ref": "#/$defs/ModelRef"
+        },
+        "parser_version": {
+          "title": "Parser Version",
+          "type": "string"
+        },
+        "reranker_model": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ModelRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "vector_store": {
+          "default": "qdrant",
+          "title": "Vector Store",
+          "type": "string"
+        }
+      },
+      "required": [
+        "corpus",
+        "parser_version",
+        "chunker_version",
+        "embedding_model",
+        "collection",
+        "collection_snapshot"
+      ],
+      "title": "RetrievalRef",
+      "type": "object"
+    },
+    "ToolRef": {
+      "additionalProperties": false,
+      "properties": {
+        "approval_required": {
+          "default": false,
+          "title": "Approval Required",
+          "type": "boolean"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "permissions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Permissions",
+          "type": "array",
+          "uniqueItems": true
+        },
+        "schema_digest": {
+          "pattern": "^sha256:[a-f0-9]{64}$",
+          "title": "Schema Digest",
+          "type": "string"
+        },
+        "server_image": {
+          "$ref": "#/$defs/DigestRef"
+        }
+      },
+      "required": [
+        "name",
+        "server_image",
+        "schema_digest"
+      ],
+      "title": "ToolRef",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Fully resolved release unit promoted between environments.",
+  "properties": {
+    "application_image": {
+      "$ref": "#/$defs/DigestRef"
+    },
+    "approvals": {
+      "items": {
+        "$ref": "#/$defs/Approval"
+      },
+      "title": "Approvals",
+      "type": "array"
+    },
+    "created_at": {
+      "format": "date-time",
+      "title": "Created At",
+      "type": "string"
+    },
+    "data_retention_policy": {
+      "$ref": "#/$defs/PolicyRef"
+    },
+    "evaluations": {
+      "items": {
+        "$ref": "#/$defs/EvaluationEvidence"
+      },
+      "minItems": 1,
+      "title": "Evaluations",
+      "type": "array"
+    },
+    "metadata": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Metadata",
+      "type": "object"
+    },
+    "mlflow_run_id": {
+      "title": "Mlflow Run Id",
+      "type": "string"
+    },
+    "model": {
+      "$ref": "#/$defs/ModelRef"
+    },
+    "name": {
+      "pattern": "^[a-z0-9][a-z0-9._-]{1,119}$",
+      "title": "Name",
+      "type": "string"
+    },
+    "policies": {
+      "items": {
+        "$ref": "#/$defs/PolicyRef"
+      },
+      "minItems": 1,
+      "title": "Policies",
+      "type": "array"
+    },
+    "prompt": {
+      "$ref": "#/$defs/PromptRef"
+    },
+    "release_id": {
+      "format": "uuid",
+      "title": "Release Id",
+      "type": "string"
+    },
+    "retrieval": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/RetrievalRef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "rollback_release_id": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Rollback Release Id"
+    },
+    "schema_version": {
+      "default": "llmops.dev/release/v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "source_commit": {
+      "pattern": "^[a-f0-9]{40}$",
+      "title": "Source Commit",
+      "type": "string"
+    },
+    "stage": {
+      "$ref": "#/$defs/ReleaseStage",
+      "default": "candidate"
+    },
+    "telemetry_policy": {
+      "$ref": "#/$defs/PolicyRef"
+    },
+    "tools": {
+      "items": {
+        "$ref": "#/$defs/ToolRef"
+      },
+      "title": "Tools",
+      "type": "array"
+    },
+    "version": {
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "version",
+    "source_commit",
+    "application_image",
+    "model",
+    "prompt",
+    "policies",
+    "evaluations",
+    "telemetry_policy",
+    "data_retention_policy",
+    "mlflow_run_id"
+  ],
+  "title": "CompoundRelease",
+  "type": "object"
+}

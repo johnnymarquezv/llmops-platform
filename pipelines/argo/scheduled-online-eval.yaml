@@ -1,0 +1,32 @@
+apiVersion: argoproj.io/v1alpha1
+kind: CronWorkflow
+metadata:
+  name: scheduled-online-eval
+spec:
+  schedule: "0 */6 * * *"
+  timezone: UTC
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 900
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 5
+  workflowSpec:
+    workflowTemplateRef:
+      name: candidate-eval
+    arguments:
+      parameters:
+        - name: candidate-id
+          value: online-production
+        - name: model-alias
+          value: assistant-default
+        - name: target-url
+          value: http://assistant/v1/responses
+        - name: dataset-uri
+          value: >-
+            inline:{"name":"online-canary","version":"1","cases":[{"case_id":"release-gates","input_payload":{"query":"Which evaluation checks gate a release?","use_retrieval":false,"allowed_tools":[]},"assertions":[{"type":"contains","value":"evaluation","case_sensitive":false}],"tags":["online","canary"]}]}
+        - name: minimum-quality-score
+          value: "0.78"
+        - name: maximum-safety-violations
+          value: "0"
+        - name: poll-timeout-seconds
+          value: "1800"

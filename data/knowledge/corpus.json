@@ -1,0 +1,37 @@
+{
+  "version": "2026-07-13",
+  "documents": [
+    {
+      "document_id": "ticket-approvals",
+      "title": "Ticket approval boundary",
+      "text": "Ticket creation is a side effect. Call preview_ticket with the complete draft and idempotency key, obtain a signed approval for the returned request hash, and then call create_ticket with the unchanged fields. Tokens expire, are bound to ticket.create, and must never be logged or placed in tracing metadata.",
+      "uri": "kb://operations/ticket-approvals",
+      "tags": ["mcp", "approval", "tickets"],
+      "version": "2"
+    },
+    {
+      "document_id": "prompt-promotion",
+      "title": "Prompt synchronization and promotion",
+      "text": "Prompt content is synchronized as an immutable version. Development may follow the latest label. Production promotion selects an explicit version only after golden and adversarial evaluation suites pass and a human approval is recorded.",
+      "uri": "kb://llmops/prompt-promotion",
+      "tags": ["prompt", "langfuse", "release"],
+      "version": "3"
+    },
+    {
+      "document_id": "evaluation-gates",
+      "title": "Evaluation release gates",
+      "text": "Release validation combines deterministic assertions, JSON Schema checks, latency and cost budgets, optional RAG metrics, and comparison with the promoted baseline. A candidate fails when quality regression or latency and cost increases exceed policy thresholds.",
+      "uri": "kb://llmops/evaluation-gates",
+      "tags": ["evaluation", "quality", "latency", "cost"],
+      "version": "1"
+    },
+    {
+      "document_id": "assistant-runtime",
+      "title": "Assistant runtime behavior",
+      "text": "The assistant executes a bounded LangGraph workflow. It resolves a labelled Langfuse prompt with a local fallback, optionally retrieves Qdrant context through LlamaIndex, calls models through the LiteLLM OpenAI-compatible endpoint, and invokes tools only through explicit MCP client boundaries.",
+      "uri": "kb://architecture/assistant-runtime",
+      "tags": ["langgraph", "litellm", "qdrant", "mcp"],
+      "version": "1"
+    }
+  ]
+}

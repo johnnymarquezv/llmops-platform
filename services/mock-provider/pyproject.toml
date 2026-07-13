@@ -1,0 +1,17 @@
+[project]
+name = "llmops-mock-provider"
+version = "0.1.0"
+description = "Deterministic OpenAI-compatible provider for tests and local pipelines"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "fastapi",
+  "pydantic",
+  "uvicorn[standard]",
+]
+
+[project.scripts]
+llmops-mock-provider = "llmops_mock_provider.main:run"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

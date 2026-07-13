@@ -1,0 +1,6 @@
+# Keep generated and local-only files out of DVC scans.
+.venv/
+.git/
+.artifacts/
+reports/
+node_modules/

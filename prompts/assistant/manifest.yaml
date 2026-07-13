@@ -1,0 +1,22 @@
+apiVersion: llmops/v1
+kind: Prompt
+metadata:
+  name: assistant-system
+  owners:
+    - ai-platform
+  risk: medium
+spec:
+  type: text
+  source: system.md
+  fallbackVersion: fallback-v1
+  labels:
+    development: latest
+    production: stable
+  requiredVariables: []
+  responseFormat: json_object
+  changePolicy:
+    evaluationSuites:
+      - golden
+      - adversarial
+    minimumPassRate: 0.95
+    requireApprovalForProduction: true

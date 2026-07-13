@@ -1,0 +1,26 @@
+apiVersion: llmops/v1
+kind: ReleaseGatePolicy
+metadata:
+  name: compound-ai-release
+  version: "1.0.0"
+spec:
+  requiredSuites:
+    - golden
+    - adversarial
+  quality:
+    minimumPassRate: 0.95
+    maximumRegressionPercent: 5
+  operations:
+    maximumAverageLatencyIncreasePercent: 10
+    maximumAverageCostIncreasePercent: 10
+  evidence:
+    requireModelVersion: true
+    requirePromptVersion: true
+    requireWorkflowVersion: true
+    requirePolicyVersion: true
+    publishToLangfuse: true
+  promotion:
+    environments:
+      production:
+        requireHumanApproval: true
+        requirePassingEvaluation: true

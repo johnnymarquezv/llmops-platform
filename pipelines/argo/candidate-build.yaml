@@ -1,0 +1,131 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: candidate-build
+spec:
+  entrypoint: build-candidate
+  serviceAccountName: argo-workflow
+  arguments:
+    parameters:
+      - name: git-url
+      - name: git-revision
+        value: main
+      - name: image-repository
+      - name: image-tag
+      - name: context
+        value: .
+      - name: dockerfile
+        value: Dockerfile
+      - name: target
+        value: assistant
+  podGC:
+    strategy: OnWorkflowCompletion
+    deleteDelayDuration: 10m
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+  securityContext:
+    fsGroup: 65532
+    seccompProfile:
+      type: RuntimeDefault
+  volumes:
+    - name: workspace
+      emptyDir: {}
+    - name: build-output
+      emptyDir: {}
+    - name: docker-config
+      secret:
+        secretName: registry-credentials
+        optional: true
+        items:
+          - key: .dockerconfigjson
+            path: config.json
+  templates:
+    - name: build-candidate
+      dag:
+        tasks:
+          - name: checkout
+            template: checkout
+          - name: build-and-push
+            dependencies: [checkout]
+            template: kaniko
+
+    - name: checkout
+      container:
+        image: alpine/git:v2.47.2
+        imagePullPolicy: IfNotPresent
+        command: [sh, -ec]
+        args:
+          - |
+            git clone --no-checkout --filter=blob:none "$GIT_URL" /workspace/source
+            cd /workspace/source
+            git fetch --depth=1 origin "$GIT_REVISION"
+            git checkout --detach FETCH_HEAD
+            test -f "$DOCKERFILE"
+        env:
+          - name: GIT_URL
+            value: "{{workflow.parameters.git-url}}"
+          - name: GIT_REVISION
+            value: "{{workflow.parameters.git-revision}}"
+          - name: DOCKERFILE
+            value: "{{workflow.parameters.dockerfile}}"
+          - name: HOME
+            value: /tmp
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: "1"
+            memory: 512Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+          - name: workspace
+            mountPath: /workspace
+
+    - name: kaniko
+      container:
+        image: gcr.io/kaniko-project/executor:v1.23.2
+        imagePullPolicy: IfNotPresent
+        args:
+          - "--context=dir:///workspace/source/{{workflow.parameters.context}}"
+          - "--dockerfile=/workspace/source/{{workflow.parameters.dockerfile}}"
+          - "--destination={{workflow.parameters.image-repository}}:{{workflow.parameters.image-tag}}"
+          - "--target={{workflow.parameters.target}}"
+          - "--digest-file=/out/digest"
+          - --snapshot-mode=redo
+          - --use-new-run
+          - --reproducible
+          - --cache=true
+          - "--cache-repo={{workflow.parameters.image-repository}}-cache"
+        resources:
+          requests:
+            cpu: 500m
+            memory: 1Gi
+          limits:
+            cpu: "2"
+            memory: 4Gi
+        securityContext:
+          runAsUser: 0
+          runAsGroup: 0
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+          - name: workspace
+            mountPath: /workspace
+          - name: build-output
+            mountPath: /out
+          - name: docker-config
+            mountPath: /kaniko/.docker
+            readOnly: true
+      outputs:
+        parameters:
+          - name: image-digest
+            valueFrom:
+              path: /out/digest

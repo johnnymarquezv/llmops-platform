@@ -1,0 +1,16 @@
+[project]
+name = "llmops-mcp-tickets"
+version = "0.1.0"
+description = "Approval-gated ticket MCP server"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "mcp",
+  "pydantic",
+]
+
+[project.scripts]
+llmops-mcp-tickets = "llmops_mcp_tickets.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

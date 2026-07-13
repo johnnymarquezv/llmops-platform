@@ -1,0 +1,106 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: llmops
+
+resources:
+  - ../../base
+  - namespace.yaml
+  - ingress.yaml
+
+components:
+  - ../../components/local-data
+  - ../../components/clickhouse
+  - ../../components/langfuse
+  - ../../components/mlflow
+  - ../../components/mock-provider
+
+images:
+  - name: ghcr.io/example-org/llmops-control-plane
+    newName: llmops-control-plane
+    newTag: 0.1.0
+  - name: ghcr.io/example-org/llmops-assistant
+    newName: llmops-assistant
+    newTag: 0.1.0
+  - name: ghcr.io/example-org/llmops-evaluator
+    newName: llmops-evaluator
+    newTag: 0.1.0
+  - name: ghcr.io/example-org/llmops-mcp-knowledge
+    newName: llmops-mcp-knowledge
+    newTag: 0.1.0
+  - name: ghcr.io/example-org/llmops-mcp-tickets
+    newName: llmops-mcp-tickets
+    newTag: 0.1.0
+  - name: ghcr.io/example-org/llmops-mock-provider
+    newName: llmops-mock-provider
+    newTag: 0.1.0
+  - name: ghcr.io/example-org/llmops-mlflow
+    newName: llmops-mlflow
+    newTag: 0.1.0
+
+secretGenerator:
+  - name: llmops-runtime-secrets
+    literals:
+      - postgres-user=llmops
+      - postgres-password=llmops-local-only
+      - postgres-database=postgres
+      - control-plane-database-url=postgresql+asyncpg://llmops:llmops-local-only@postgres:5432/control_plane
+      - database-url=postgresql://llmops:llmops-local-only@postgres:5432/litellm
+      - langfuse-database-url=postgresql://llmops:llmops-local-only@postgres:5432/langfuse
+      - mlflow-database-url=postgresql+psycopg2://llmops:llmops-local-only@postgres:5432/mlflow
+      - valkey-password=llmops-local-valkey
+      - valkey-url=redis://:llmops-local-valkey@valkey:6379/0
+      - evaluator-broker-url=redis://:llmops-local-valkey@valkey:6379/1
+      - evaluator-result-backend=redis://:llmops-local-valkey@valkey:6379/2
+      - qdrant-api-key=llmops-local-qdrant
+      - litellm-master-key=sk-llmops-local
+      - openai-api-key=replace-with-a-local-provider-key
+      - anthropic-api-key=replace-with-a-local-provider-key
+      - langfuse-public-key=lf_pk_llmops_local
+      - langfuse-secret-key=lf_sk_llmops_local
+      - langfuse-public-url=http://langfuse.llmops.k8s.orb.local
+      - langfuse-auth-secret=local-auth-secret-change-before-sharing
+      - langfuse-salt=local-langfuse-salt-change-before-sharing
+      - langfuse-encryption-key=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+      - langfuse-admin-email=admin@llmops.local
+      - langfuse-admin-password=llmops-local-langfuse
+      - clickhouse-user=llmops
+      - clickhouse-password=llmops-local-clickhouse
+      - clickhouse-database=langfuse
+      - clickhouse-http-url=http://clickhouse:8123
+      - clickhouse-native-url=clickhouse://clickhouse:9000
+      - object-store-endpoint=http://minio:9000
+      - object-store-access-key=llmops
+      - object-store-secret-key=llmops-local-minio
+      - mlflow-artifact-root=s3://mlflow
+      - grafana-admin-user=admin
+      - grafana-admin-password=llmops-local-grafana
+      - mcp-ticket-signing-key=llmops-local-ticket-signing-key
+      - bootstrap-admin-key=llmops-local-bootstrap-admin-key-000000
+      - control-plane-api-token=llmops-local-bootstrap-admin-key-000000
+      - assistant-api-key=llmops-local-assistant-api-key
+
+patches:
+  - target:
+      version: v1
+      kind: ConfigMap
+      name: llmops-runtime
+    patch: |-
+      - op: replace
+        path: /data/OTEL_EXPORTER_OTLP_ENDPOINT
+        value: ""
+      - op: replace
+        path: /data/LLMOPS_ASSISTANT_OTEL_EXPORTER_OTLP_ENDPOINT
+        value: ""
+
+generatorOptions:
+  disableNameSuffixHash: true
+
+labels:
+  - pairs:
+      llmops.dev/environment: local
+      llmops.dev/profile: core
+    includeTemplates: true
+
+commonAnnotations:
+  llmops.dev/secret-policy: local-development-values-only

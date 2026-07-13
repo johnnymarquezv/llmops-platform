@@ -1,0 +1,117 @@
+[project]
+name = "llmops-platform"
+version = "0.1.0"
+description = "Cloud-neutral LLMOps reference platform and delivery pipeline"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "httpx",
+  "mypy",
+  "pre-commit",
+  "pytest",
+  "pytest-asyncio",
+  "pytest-cov",
+  "ruff",
+  "types-jsonschema>=4.26.0.20260518",
+  "types-pyyaml",
+]
+mlflow-server = [
+    "boto3>=1.41.5",
+    "mlflow>=3.14.0",
+    "psycopg2-binary>=2.9.12",
+]
+pipeline = [
+  "dvc[s3]",
+  "mlflow",
+  "unstructured",
+]
+training = [
+  "accelerate",
+  "datasets",
+  "mlflow",
+  "peft",
+  "torch",
+  "transformers",
+  "trl",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+torch = [
+  { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.workspace]
+members = [
+  "packages/contracts",
+  "packages/sdk",
+  "packages/cli",
+  "services/control-plane",
+  "services/assistant",
+  "services/evaluator",
+  "services/mock-provider",
+  "services/mcp/knowledge",
+  "services/mcp/tickets",
+]
+
+[tool.pytest.ini_options]
+addopts = "--strict-markers --strict-config -ra"
+asyncio_mode = "auto"
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = [
+  "llmops_assistant",
+  "llmops_cli",
+  "llmops_contracts",
+  "llmops_control",
+  "llmops_evaluator",
+  "llmops_mcp_knowledge",
+  "llmops_mcp_tickets",
+  "llmops_mock_provider",
+  "llmops_sdk",
+]
+
+[tool.coverage.report]
+fail_under = 55
+show_missing = true
+skip_covered = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "UP", "B", "A", "C4", "SIM", "RUF"]
+ignore = ["B008"]
+
+[tool.ruff.lint.per-file-ignores]
+"services/*/alembic/**" = ["E501"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = [
+  "celery.*",
+  "langfuse.*",
+  "langgraph.*",
+  "llama_index.*",
+  "mcp.*",
+  "prometheus_client.*",
+]
+ignore_missing_imports = true

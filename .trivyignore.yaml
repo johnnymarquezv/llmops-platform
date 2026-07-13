@@ -1,0 +1,88 @@
+vulnerabilities:
+  - id: CVE-2023-45853
+    purls:
+      - pkg:deb/debian/zlib1g
+    statement: >-
+      Debian 12 provides no patched zlib package; the services do not invoke the affected minizip
+      API. Platform Security owns reassessment of the non-root, read-only runtime before expiry.
+    expired_at: 2026-08-12
+  - id: CVE-2025-69720
+    purls:
+      - pkg:deb/debian/libncursesw6
+      - pkg:deb/debian/libtinfo6
+      - pkg:deb/debian/ncurses-base
+      - pkg:deb/debian/ncurses-bin
+    statement: >-
+      Debian 12 provides no patched ncurses package; services do not process attacker-controlled
+      terminal databases. Platform Security owns reassessment before expiry.
+    expired_at: 2026-08-12
+  - id: CVE-2025-7458
+    purls:
+      - pkg:deb/debian/libsqlite3-0
+    statement: >-
+      Debian 12 provides no patched SQLite package; production state uses PostgreSQL and no API
+      accepts SQLite databases. Platform Security owns reassessment before expiry.
+    expired_at: 2026-08-12
+  - id: CVE-2026-41992
+    purls:
+      - pkg:deb/debian/gzip
+    statement: >-
+      Debian has deferred a gzip fix; application services do not decompress attacker-controlled
+      LZH archives. Platform Security owns reassessment before expiry.
+    expired_at: 2026-08-12
+  - id: CVE-2026-42496
+    purls:
+      - pkg:deb/debian/perl-base
+    statement: >-
+      Debian has deferred the Perl Archive-Tar fix; the runtime does not execute Perl or extract
+      user archives. Platform Security owns reassessment before expiry.
+    expired_at: 2026-08-12
+  - id: CVE-2026-42497
+    purls:
+      - pkg:deb/debian/perl-base
+    statement: >-
+      Debian has deferred the Perl Archive-Tar fix; the runtime does not execute Perl or extract
+      user archives. Platform Security owns reassessment before expiry.
+    expired_at: 2026-08-12
+  - id: CVE-2026-48962
+    purls:
+      - pkg:deb/debian/perl-base
+    statement: >-
+      Debian provides no Perl IO-Compress fix; the runtime does not execute Perl or pass it
+      attacker-controlled paths. Platform Security owns reassessment before expiry.
+    expired_at: 2026-08-12
+  - id: CVE-2026-53615
+    purls:
+      - pkg:deb/debian/bsdutils
+      - pkg:deb/debian/libblkid1
+      - pkg:deb/debian/libmount1
+      - pkg:deb/debian/libsmartcols1
+      - pkg:deb/debian/libuuid1
+      - pkg:deb/debian/mount
+      - pkg:deb/debian/util-linux
+      - pkg:deb/debian/util-linux-extra
+    statement: >-
+      Debian provides no util-linux fix; non-root services cannot mount devices and do not parse
+      attacker-controlled partition tables. Platform Security owns reassessment before expiry.
+    expired_at: 2026-08-12
+  - id: CVE-2026-54369
+    purls:
+      - pkg:deb/debian/libacl1
+    statement: >-
+      Debian has deferred the libacl fix; containers run non-root with read-only root filesystems
+      and do not mutate ACLs. Platform Security owns reassessment before expiry.
+    expired_at: 2026-08-12
+  - id: CVE-2026-8376
+    purls:
+      - pkg:deb/debian/perl-base
+    statement: >-
+      Debian provides no Perl regex fix; services do not execute Perl, and deployed images are
+      64-bit. Platform Security owns reassessment before expiry.
+    expired_at: 2026-08-12
+  - id: CVE-2026-9538
+    purls:
+      - pkg:deb/debian/perl-base
+    statement: >-
+      Debian has deferred the Perl Archive-Tar fix; the runtime does not execute Perl or extract
+      user archives. Platform Security owns reassessment before expiry.
+    expired_at: 2026-08-12

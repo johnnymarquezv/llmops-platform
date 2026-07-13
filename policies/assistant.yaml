@@ -1,0 +1,31 @@
+apiVersion: llmops/v1
+kind: AssistantPolicy
+metadata:
+  name: default-assistant
+  version: "1.0.0"
+spec:
+  limits:
+    maxGraphSteps: 4
+    maxHistoryMessages: 100
+    maxInputCharacters: 50000
+    maxRetrievedDocuments: 4
+  grounding:
+    citationRequiredWhenRetrievalUsed: true
+    allowUnverifiedCitations: false
+    treatContextAsUntrusted: true
+  tools:
+    defaultAllow:
+      - knowledge.search
+      - knowledge.get
+    denyByDefault: true
+    sideEffectsRequireApproval: true
+  data:
+    sendApprovalTokensToTracing: false
+    logPromptContent: false
+    redactHeaders:
+      - authorization
+      - x-api-key
+  failureMode:
+    promptRegistry: use_local_fallback
+    retrieval: continue_without_context
+    mcp: return_tool_error

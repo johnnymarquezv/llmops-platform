@@ -1,0 +1,28 @@
+{
+  "documents": [
+    {
+      "document_id": "platform-overview",
+      "title": "LLMOps platform overview",
+      "text": "The assistant calls models through LiteLLM, retrieves approved context from Qdrant, and invokes allow-listed MCP tools. The control plane stores release, evaluation, key, and audit metadata. Langfuse records model traces and MLflow tracks training runs and model versions.",
+      "uri": "llmops://knowledge/platform-overview",
+      "tags": ["architecture", "llmops"],
+      "version": "1"
+    },
+    {
+      "document_id": "release-policy",
+      "title": "Release promotion policy",
+      "text": "A candidate must have reproducible build provenance and a passing evaluation result before promotion. Production promotion requires explicit human approval. Promotion records must retain the candidate digest, evaluation evidence, approver, and target environment.",
+      "uri": "llmops://knowledge/release-policy",
+      "tags": ["governance", "promotion", "evaluation"],
+      "version": "1"
+    },
+    {
+      "document_id": "tool-safety",
+      "title": "MCP tool safety policy",
+      "text": "Knowledge tools are read-only. Ticket preview is read-only. Ticket creation is a mutation and requires a signed, request-bound approval token. Never expose approval tokens, provider credentials, or raw Kubernetes Secrets in model context or logs.",
+      "uri": "llmops://knowledge/tool-safety",
+      "tags": ["mcp", "security", "approval"],
+      "version": "1"
+    }
+  ]
+}

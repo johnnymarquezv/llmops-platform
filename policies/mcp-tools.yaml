@@ -1,0 +1,35 @@
+apiVersion: llmops/v1
+kind: MCPToolPolicy
+metadata:
+  name: compound-ai-tools
+  version: "1.0.0"
+spec:
+  servers:
+    knowledge:
+      classification: read_only
+      tools:
+        search_knowledge:
+          effect: read
+        get_document:
+          effect: read
+    tickets:
+      classification: approval_gated
+      tools:
+        preview_ticket:
+          effect: read
+        get_ticket:
+          effect: read
+        create_ticket:
+          effect: write
+          approval:
+            required: true
+            action: ticket.create
+            requestBound: true
+            signed: true
+            expires: true
+          idempotency:
+            required: true
+  defaults:
+    unknownTool: deny
+    unknownServer: deny
+    forwardCredentials: false

@@ -1,0 +1,24 @@
+[project]
+name = "llmops-cli"
+version = "0.1.0"
+description = "Command-line interface for the LLMOps platform"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "jsonschema",
+  "llmops-contracts",
+  "llmops-sdk",
+  "pyyaml",
+  "rich",
+  "typer",
+]
+
+[project.scripts]
+llmops = "llmops_cli.main:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv.sources]
+llmops-contracts = { workspace = true }
+llmops-sdk = { workspace = true }

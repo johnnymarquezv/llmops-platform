@@ -1,0 +1,260 @@
+name: Create Compound Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest_path:
+        description: Tracked compound release manifest beneath release/
+        required: true
+        type: string
+      tag:
+        description: Immutable release tag, for example v1.2.3
+        required: true
+        type: string
+      source_commit:
+        description: Exact 40-character source commit referenced by the manifest
+        required: true
+        type: string
+      prerelease:
+        description: Mark the GitHub release as a prerelease
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+  packages: read
+
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    name: Validate, sign, and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: release
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      MANIFEST_PATH: ${{ inputs.manifest_path }}
+      RELEASE_TAG: ${{ inputs.tag }}
+      SOURCE_COMMIT: ${{ inputs.source_commit }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Require the default-branch workflow
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            echo "::error::Dispatch releases from ${DEFAULT_BRANCH}, not ${GITHUB_REF}"
+            exit 1
+          fi
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag must be a semantic version prefixed with v"
+            exit 1
+          fi
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${RELEASE_TAG}" >/dev/null 2>&1; then
+            echo "::error::tag ${RELEASE_TAG} already exists"
+            exit 1
+          fi
+
+      - name: Check out reviewed release manifest
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve source commit
+        id: source
+        run: |
+          set -euo pipefail
+          if [[ ! "${SOURCE_COMMIT}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::source_commit must be an exact lowercase 40-character Git SHA"
+            exit 1
+          fi
+          source_sha="$(git rev-parse "${SOURCE_COMMIT}^{commit}")"
+          if [[ "${source_sha}" != "${SOURCE_COMMIT}" ]]; then
+            echo "::error::source_commit did not resolve exactly"
+            exit 1
+          fi
+          if ! git merge-base --is-ancestor "${source_sha}" "origin/${DEFAULT_BRANCH}"; then
+            echo "::error::source_commit must be contained in ${DEFAULT_BRANCH}"
+            exit 1
+          fi
+          echo "sha=${source_sha}" >> "${GITHUB_OUTPUT}"
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          version: "0.11.28"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: |
+            **/pyproject.toml
+            uv.lock
+
+      - name: Install release tooling
+        run: |
+          set -euo pipefail
+          test -f uv.lock
+          uv sync --all-packages --dev --locked
+
+      - name: Validate compound release
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          git ls-files --error-unmatch -- "${MANIFEST_PATH}" >/dev/null
+          uv run python - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          import shutil
+          from pathlib import Path
+
+          import yaml
+          from llmops_contracts.release import CompoundRelease
+
+          workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          release_root = (workspace / "release").resolve()
+          manifest = (workspace / os.environ["MANIFEST_PATH"]).resolve()
+          source_sha = os.environ["SOURCE_SHA"]
+          tag = os.environ["RELEASE_TAG"]
+
+          if not manifest.is_relative_to(release_root):
+              raise SystemExit("manifest_path must remain beneath release/")
+          if manifest.suffix not in {".yaml", ".yml"} or not manifest.is_file():
+              raise SystemExit("manifest_path must name an existing YAML file")
+
+          data = yaml.safe_load(manifest.read_text(encoding="utf-8"))
+          if not isinstance(data, dict):
+              raise SystemExit("release manifest must be a mapping")
+          validated = CompoundRelease.model_validate(data)
+          data = validated.model_dump(mode="json")
+          for tool in data.get("tools", []):
+              tool["permissions"] = sorted(tool.get("permissions", []))
+          if data.get("schema_version") != "llmops.dev/release/v1":
+              raise SystemExit("unsupported compound release schema")
+          if str(data.get("version")) != tag.removeprefix("v"):
+              raise SystemExit("manifest version does not match the requested tag")
+          if data.get("source_commit") != source_sha:
+              raise SystemExit("manifest source_commit does not match the checked-out commit")
+
+          digest = re.compile(r"^sha256:[0-9a-f]{64}$")
+          image_uri = re.compile(r"^ghcr\.io/[a-z0-9._/-]+$")
+          image = data.get("application_image") or {}
+          if not image_uri.fullmatch(str(image.get("uri", ""))):
+              raise SystemExit("application image must use an explicit lowercase GHCR URI")
+          if not digest.fullmatch(str(image.get("digest", ""))):
+              raise SystemExit("application image must use a sha256 digest")
+          image_references = [f"{image['uri']}@{image['digest']}"]
+          for tool in data.get("tools", []):
+              tool_image = tool.get("server_image") or {}
+              if not image_uri.fullmatch(str(tool_image.get("uri", ""))):
+                  raise SystemExit(f"tool {tool.get('name', '<unknown>')} lacks a GHCR URI")
+              tool_digest = tool_image.get("digest", "")
+              if not digest.fullmatch(str(tool_digest)):
+                  raise SystemExit(f"tool {tool.get('name', '<unknown>')} lacks an image digest")
+              image_references.append(f"{tool_image['uri']}@{tool_digest}")
+
+          evaluations = data.get("evaluations") or []
+          if not evaluations or not all(item.get("passed") is True for item in evaluations):
+              raise SystemExit("at least one passing evaluation is required")
+
+          assets = Path(os.environ["RUNNER_TEMP"]) / "release-assets"
+          assets.mkdir(parents=True, exist_ok=True)
+          shutil.copyfile(manifest, assets / "release-manifest.yaml")
+          canonical = json.dumps(
+              data,
+              ensure_ascii=False,
+              sort_keys=True,
+              separators=(",", ":"),
+          ) + "\n"
+          canonical_path = assets / "release-manifest.json"
+          canonical_path.write_text(canonical, encoding="utf-8")
+          (assets / "image-references.txt").write_text(
+              "\n".join(image_references) + "\n",
+              encoding="utf-8",
+          )
+          print(f"Canonical manifest sha256: {hashlib.sha256(canonical.encode()).hexdigest()}")
+          PY
+
+      - name: Authenticate to GHCR
+        uses: docker/login-action@af1e73f918a031802d376d3c8bbc3fe56130a9b0 # v4.4.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v3.1.1
+
+      - name: Verify image signatures and SBOM attestations
+        run: |
+          set -euo pipefail
+          asset_dir="${RUNNER_TEMP}/release-assets"
+          identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/supply-chain.yml@refs/heads/${DEFAULT_BRANCH}"
+          while IFS= read -r image_ref; do
+            cosign verify \
+              --certificate-identity "${identity}" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              "${image_ref}" >/dev/null
+            cosign verify-attestation \
+              --type spdxjson \
+              --certificate-identity "${identity}" \
+              --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+              "${image_ref}" >/dev/null
+          done < "${asset_dir}/image-references.txt"
+
+      - name: Sign and verify release manifest
+        run: |
+          set -euo pipefail
+          asset_dir="${RUNNER_TEMP}/release-assets"
+          identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/heads/${DEFAULT_BRANCH}"
+          cosign sign-blob --yes \
+            --bundle "${asset_dir}/release-manifest.sigstore.json" \
+            "${asset_dir}/release-manifest.json"
+          cosign verify-blob \
+            --bundle "${asset_dir}/release-manifest.sigstore.json" \
+            --certificate-identity "${identity}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "${asset_dir}/release-manifest.json"
+          (
+            cd "${asset_dir}"
+            sha256sum \
+              release-manifest.json \
+              release-manifest.yaml \
+              release-manifest.sigstore.json \
+              > SHA256SUMS
+          )
+
+      - name: Publish GitHub release
+        env:
+          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          asset_dir="${RUNNER_TEMP}/release-assets"
+          args=(
+            "${RELEASE_TAG}"
+            "${asset_dir}/release-manifest.json"
+            "${asset_dir}/release-manifest.yaml"
+            "${asset_dir}/release-manifest.sigstore.json"
+            "${asset_dir}/SHA256SUMS"
+            --target "${SOURCE_SHA}"
+            --title "${RELEASE_TAG}"
+            --generate-notes
+          )
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            args+=(--prerelease)
+          fi
+          gh release create "${args[@]}"

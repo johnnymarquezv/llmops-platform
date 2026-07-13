@@ -1,0 +1,116 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: register-candidate
+spec:
+  entrypoint: register
+  serviceAccountName: argo-workflow
+  arguments:
+    parameters:
+      - name: model-name
+        value: assistant
+      - name: artifact-uri
+      - name: run-id
+      - name: candidate-id
+      - name: description
+        value: LLMOps release candidate
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+  templates:
+    - name: register
+      script:
+        image: python:3.12.9-slim
+        imagePullPolicy: IfNotPresent
+        command: [python]
+        env:
+          - name: MLFLOW_TRACKING_URI
+            value: http://mlflow:5000
+          - name: MLFLOW_API_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: llmops-runtime-secrets
+                key: mlflow-api-token
+                optional: true
+          - name: MODEL_NAME
+            value: "{{workflow.parameters.model-name}}"
+          - name: ARTIFACT_URI
+            value: "{{workflow.parameters.artifact-uri}}"
+          - name: RUN_ID
+            value: "{{workflow.parameters.run-id}}"
+          - name: CANDIDATE_ID
+            value: "{{workflow.parameters.candidate-id}}"
+          - name: DESCRIPTION
+            value: "{{workflow.parameters.description}}"
+        source: |
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          base_url = os.environ["MLFLOW_TRACKING_URI"].rstrip("/")
+          headers = {"Content-Type": "application/json"}
+          if os.environ.get("MLFLOW_API_TOKEN"):
+              headers["Authorization"] = f"Bearer {os.environ['MLFLOW_API_TOKEN']}"
+
+          def post(path: str, body: dict, allow_conflict: bool = False) -> dict:
+              request = urllib.request.Request(
+                  f"{base_url}{path}",
+                  data=json.dumps(body).encode(),
+                  headers=headers,
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(request, timeout=60) as response:
+                      return json.load(response)
+              except urllib.error.HTTPError as exc:
+                  detail = exc.read().decode(errors="replace")
+                  if allow_conflict and exc.code in {400, 409}:
+                      return {}
+                  raise RuntimeError(f"MLflow request failed: {exc.code} {detail}") from exc
+
+          model_name = os.environ["MODEL_NAME"]
+          post(
+              "/api/2.0/mlflow/registered-models/create",
+              {
+                  "name": model_name,
+                  "description": os.environ["DESCRIPTION"],
+                  "tags": [{"key": "managed-by", "value": "llmops-platform"}],
+              },
+              allow_conflict=True,
+          )
+          response = post(
+              "/api/2.0/mlflow/model-versions/create",
+              {
+                  "name": model_name,
+                  "source": os.environ["ARTIFACT_URI"],
+                  "run_id": os.environ["RUN_ID"],
+                  "description": os.environ["DESCRIPTION"],
+                  "tags": [
+                      {"key": "candidate-id", "value": os.environ["CANDIDATE_ID"]},
+                      {"key": "stage", "value": "candidate"},
+                  ],
+              },
+          )
+          version = str(response["model_version"]["version"])
+          print(f"registered {model_name} version {version}")
+          with open("/tmp/model-version", "w", encoding="utf-8") as output:
+              output.write(version)
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+      outputs:
+        parameters:
+          - name: model-version
+            valueFrom:
+              path: /tmp/model-version

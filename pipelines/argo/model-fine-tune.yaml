@@ -1,0 +1,149 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: model-fine-tune
+spec:
+  entrypoint: train-model
+  serviceAccountName: argo-workflow
+  arguments:
+    parameters:
+      - name: image
+      - name: mode
+        value: sft
+  podGC:
+    strategy: OnWorkflowCompletion
+    deleteDelayDuration: 30m
+  volumeClaimGC:
+    strategy: OnWorkflowCompletion
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+  volumeClaimTemplates:
+    - metadata:
+        name: training-output
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 100Gi
+  templates:
+    - name: train-model
+      dag:
+        tasks:
+          - name: validate-image
+            template: validate-image
+          - name: train
+            dependencies: [validate-image]
+            template: train
+
+    - name: validate-image
+      script:
+        image: python:3.12.9-slim
+        imagePullPolicy: IfNotPresent
+        command: [python]
+        env:
+          - name: TRAINING_IMAGE
+            value: "{{workflow.parameters.image}}"
+        source: |
+          import os
+          import re
+
+          image = os.environ["TRAINING_IMAGE"]
+          if not re.fullmatch(r"[^\s]+@sha256:[0-9a-f]{64}", image):
+              raise SystemExit("training image must be an immutable sha256 digest reference")
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            cpu: 100m
+            memory: 64Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+
+    - name: train
+      inputs:
+        parameters:
+          - name: image
+            value: "{{workflow.parameters.image}}"
+          - name: mode
+            value: "{{workflow.parameters.mode}}"
+      container:
+        image: "{{inputs.parameters.image}}"
+        imagePullPolicy: IfNotPresent
+        command: [accelerate]
+        args:
+          - launch
+          - --config_file
+          - config/training/accelerate.yaml
+          - pipelines/training/train.py
+          - --config
+          - "config/training/{{inputs.parameters.mode}}.yaml"
+        env:
+          - name: HOME
+            value: /tmp
+          - name: HF_HOME
+            value: /tmp/huggingface
+          - name: MLFLOW_TRACKING_URI
+            valueFrom:
+              configMapKeyRef:
+                name: llmops-runtime
+                key: MLFLOW_TRACKING_URI
+          - name: MLFLOW_S3_ENDPOINT_URL
+            valueFrom:
+              secretKeyRef:
+                name: llmops-runtime-secrets
+                key: object-store-endpoint
+          - name: AWS_ACCESS_KEY_ID
+            valueFrom:
+              secretKeyRef:
+                name: llmops-runtime-secrets
+                key: object-store-access-key
+          - name: AWS_SECRET_ACCESS_KEY
+            valueFrom:
+              secretKeyRef:
+                name: llmops-runtime-secrets
+                key: object-store-secret-key
+          - name: HF_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: llmops-runtime-secrets
+                key: huggingface-token
+                optional: true
+        resources:
+          requests:
+            cpu: "4"
+            memory: 24Gi
+            nvidia.com/gpu: "4"
+          limits:
+            cpu: "8"
+            memory: 48Gi
+            nvidia.com/gpu: "4"
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 10001
+          runAsGroup: 10001
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+          - name: training-output
+            mountPath: /outputs
+          - name: tmp
+            mountPath: /tmp
+      outputs:
+        artifacts:
+          - name: model
+            path: /outputs
+            archive:
+              tar:
+                compressionLevel: 1
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 20Gi

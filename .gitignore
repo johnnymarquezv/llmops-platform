@@ -1,0 +1,41 @@
+.DS_Store
+.env
+.env.*
+!.env.example
+.idea/
+.vscode/
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+node_modules/
+.npm-cache/
+
+# Local state and generated evidence
+.dvc/cache/
+.artifacts/
+artifacts/
+reports/
+*.db
+*.sqlite
+
+# Local Kubernetes secrets
+deploy/k8s/overlays/*/.env
+deploy/k8s/overlays/*/secrets.env
+
+# Model and dataset artifacts
+*.bin
+*.gguf
+*.onnx
+*.safetensors
+data/**/*.parquet
+data/**/*.jsonl
+models/

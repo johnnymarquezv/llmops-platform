@@ -1,0 +1,98 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: llmops-production
+
+resources:
+  - ../../base
+  - ../../../../pipelines/argo
+  - namespace.yaml
+  - ingress.yaml
+  - autoscaling.yaml
+
+components:
+  - ../../components/langfuse
+  - ../../components/mlflow
+  - ../../components/observability
+  - ../../components/orchestration
+
+patches:
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+      name: "(control-plane|assistant|evaluator|mcp-knowledge|litellm|langfuse|langfuse-worker|mlflow|otel-collector)"
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3
+  - target:
+      version: v1
+      kind: ConfigMap
+      name: llmops-runtime
+    patch: |-
+      - op: replace
+        path: /data/ENVIRONMENT
+        value: production
+      - op: replace
+        path: /data/LLMOPS_ASSISTANT_ENVIRONMENT
+        value: production
+      - op: replace
+        path: /data/ARGO_NAMESPACE
+        value: llmops-production
+  - target:
+      group: apps
+      version: v1
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/topologySpreadConstraints
+        value:
+          - maxSkew: 1
+            topologyKey: topology.kubernetes.io/zone
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/part-of: llmops-platform
+          - maxSkew: 1
+            topologyKey: kubernetes.io/hostname
+            whenUnsatisfiable: ScheduleAnyway
+            labelSelector:
+              matchLabels:
+                app.kubernetes.io/part-of: llmops-platform
+  - target:
+      version: v1
+      kind: ConfigMap
+      name: workflow-controller-configmap
+    patch: |-
+      - op: replace
+        path: /data/artifactRepository
+        value: |
+          archiveLogs: true
+          s3:
+            endpoint: object-storage.production.example.com
+            bucket: llmops-production-argo
+            insecure: false
+            accessKeySecret:
+              name: llmops-runtime-secrets
+              key: object-store-access-key
+            secretKeySecret:
+              name: llmops-runtime-secrets
+              key: object-store-secret-key
+  - target:
+      group: argoproj.io
+      version: v1alpha1
+      kind: CronWorkflow
+      name: scheduled-online-eval
+    patch: |-
+      - op: replace
+        path: /spec/suspend
+        value: false
+
+labels:
+  - pairs:
+      llmops.dev/environment: production
+    includeTemplates: true
+
+commonAnnotations:
+  llmops.dev/external-secret: llmops-runtime-secrets

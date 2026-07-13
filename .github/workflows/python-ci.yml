@@ -1,0 +1,151 @@
+name: Python CI
+
+on:
+  pull_request:
+    paths:
+      - "**/*.py"
+      - "**/pyproject.toml"
+      - "uv.lock"
+      - "release/**"
+      - ".python-version"
+      - ".github/workflows/python-ci.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "**/*.py"
+      - "**/pyproject.toml"
+      - "uv.lock"
+      - "release/**"
+      - ".python-version"
+      - ".github/workflows/python-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  PYTHONHASHSEED: "0"
+
+jobs:
+  lint:
+    name: Ruff lint and format
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          version: "0.11.28"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: |
+            **/pyproject.toml
+            uv.lock
+
+      - name: Sync workspace
+        run: |
+          set -euo pipefail
+          test -f uv.lock
+          uv sync --all-packages --dev --locked
+
+      - name: Ruff lint
+        run: uv run ruff check .
+
+      - name: Ruff format
+        run: uv run ruff format --check .
+
+      - name: Verify generated release schema
+        run: |
+          uv run --package llmops-contracts python release/generate_schema.py
+          git diff --exit-code -- release/schema.json
+
+  typecheck:
+    name: Mypy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          version: "0.11.28"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: |
+            **/pyproject.toml
+            uv.lock
+
+      - name: Sync workspace
+        run: |
+          set -euo pipefail
+          test -f uv.lock
+          uv sync --all-packages --dev --locked
+
+      - name: Mypy application packages
+        run: uv run mypy packages services --exclude 'services/.*/alembic/'
+
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install uv and Python
+        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          version: "0.11.28"
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: |
+            **/pyproject.toml
+            uv.lock
+
+      - name: Sync workspace
+        run: |
+          set -euo pipefail
+          test -f uv.lock
+          uv sync --all-packages --dev --locked
+
+      - name: Unit tests
+        run: |
+          uv run --all-packages pytest \
+            --cov \
+            --cov-report=term-missing \
+            --cov-report=xml:"${RUNNER_TEMP}/coverage.xml" \
+            --junitxml="${RUNNER_TEMP}/junit.xml"
+
+      - name: Upload test evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: python-test-evidence
+          path: |
+            ${{ runner.temp }}/coverage.xml
+            ${{ runner.temp }}/junit.xml
+          if-no-files-found: ignore
+          retention-days: 14

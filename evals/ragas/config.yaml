@@ -1,0 +1,31 @@
+apiVersion: llmops/v1
+kind: RagasEvaluation
+metadata:
+  name: assistant-rag
+  version: "1.0.0"
+spec:
+  suite: ../suites/golden.yaml
+  caseSelector:
+    tags:
+      - rag
+  columns:
+    user_input: input.query
+    response: observation.output
+    retrieved_contexts: observation.contexts
+    reference: reference_answer
+  metrics:
+    - name: context_recall
+      minimum: 0.70
+    - name: faithfulness
+      resultName: groundedness
+      minimum: 0.75
+  judge:
+    gateway: litellm
+    baseUrlEnv: LLMOPS_ASSISTANT_LITELLM_BASE_URL
+    apiKeyEnv: LLMOPS_ASSISTANT_LITELLM_API_KEY
+    model: evaluator-default
+    prompt: ../../prompts/evaluator/rag-judge.md
+    temperature: 0
+  publication:
+    langfuse: true
+    prefix: eval.ragas

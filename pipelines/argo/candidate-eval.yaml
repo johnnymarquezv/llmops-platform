@@ -1,0 +1,273 @@
+apiVersion: argoproj.io/v1alpha1
+kind: WorkflowTemplate
+metadata:
+  name: candidate-eval
+spec:
+  entrypoint: evaluate-candidate
+  serviceAccountName: argo-workflow
+  arguments:
+    parameters:
+      - name: candidate-id
+      - name: model-alias
+      - name: dataset-uri
+      - name: target-url
+        value: http://assistant/v1/responses
+      - name: minimum-quality-score
+        value: "0.80"
+      - name: maximum-safety-violations
+        value: "0"
+      - name: poll-timeout-seconds
+        value: "1800"
+  podGC:
+    strategy: OnWorkflowCompletion
+    deleteDelayDuration: 10m
+  ttlStrategy:
+    secondsAfterCompletion: 86400
+  volumes:
+    - name: evaluation-report
+      emptyDir: {}
+    - name: tmp
+      emptyDir: {}
+  templates:
+    - name: evaluate-candidate
+      dag:
+        tasks:
+          - name: run-evaluation
+            template: run-evaluation
+            retryStrategy:
+              limit: "2"
+              retryPolicy: OnError
+          - name: enforce-quality-gate
+            dependencies: [run-evaluation]
+            template: enforce-quality-gate
+
+    - name: run-evaluation
+      script:
+        image: python:3.12.9-slim
+        imagePullPolicy: IfNotPresent
+        command: [python]
+        env:
+          - name: CONTROL_PLANE_URL
+            value: http://control-plane
+          - name: CONTROL_PLANE_API_TOKEN
+            valueFrom:
+              secretKeyRef:
+                name: llmops-runtime-secrets
+                key: control-plane-api-token
+          - name: CANDIDATE_ID
+            value: "{{workflow.parameters.candidate-id}}"
+          - name: MODEL_ALIAS
+            value: "{{workflow.parameters.model-alias}}"
+          - name: DATASET_URI
+            value: "{{workflow.parameters.dataset-uri}}"
+          - name: TARGET_URL
+            value: "{{workflow.parameters.target-url}}"
+          - name: ASSISTANT_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: llmops-runtime-secrets
+                key: assistant-api-key
+          - name: POLL_TIMEOUT
+            value: "{{workflow.parameters.poll-timeout-seconds}}"
+        source: |
+          import json
+          import os
+          import time
+          import urllib.error
+          import urllib.request
+
+          base_url = os.environ["CONTROL_PLANE_URL"].rstrip("/")
+          token = os.environ["CONTROL_PLANE_API_TOKEN"]
+          headers = {
+              "Authorization": f"Bearer {token}",
+              "Content-Type": "application/json",
+          }
+
+          def request(method: str, path: str, body: dict | None = None) -> dict:
+              data = None if body is None else json.dumps(body).encode()
+              req = urllib.request.Request(
+                  f"{base_url}{path}",
+                  data=data,
+                  headers=headers,
+                  method=method,
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=60) as response:
+                      return json.load(response)
+              except urllib.error.HTTPError as exc:
+                  detail = exc.read().decode(errors="replace")
+                  raise RuntimeError(f"{method} {path} failed: {exc.code} {detail}") from exc
+
+          def load_suite(uri: str) -> dict:
+              if uri.startswith("inline:"):
+                  payload = json.loads(uri.removeprefix("inline:"))
+              elif uri.startswith(("http://", "https://")):
+                  with urllib.request.urlopen(uri, timeout=60) as response:
+                      payload = json.load(response)
+              else:
+                  raise ValueError(
+                      "dataset-uri must be a presigned HTTP(S) URL or inline:<json>"
+                  )
+              if isinstance(payload, dict) and "suite" in payload:
+                  payload = payload["suite"]
+              if isinstance(payload, list):
+                  payload = {
+                      "name": "release-gate",
+                      "version": "1",
+                      "cases": payload,
+                  }
+              if not isinstance(payload, dict) or not payload.get("cases"):
+                  raise ValueError("evaluation dataset must contain at least one case")
+              payload.setdefault("name", "release-gate")
+              payload.setdefault("version", "1")
+              return payload
+
+          dataset_uri = os.environ["DATASET_URI"]
+          evaluation = request(
+              "POST",
+              "/v1/evaluations/runs",
+              {
+                  "suite": load_suite(dataset_uri),
+                  "target": {
+                      "endpoint": os.environ["TARGET_URL"],
+                      "headers": {
+                          "Authorization": f"Bearer {os.environ['ASSISTANT_API_KEY']}"
+                      },
+                      "response_field": "answer",
+                      "contexts_field": "citations",
+                  },
+                  "candidate_release_id": os.environ["CANDIDATE_ID"],
+                  "model_alias": os.environ["MODEL_ALIAS"],
+                  "metadata": {
+                      "dataset_uri": dataset_uri,
+                      "pipeline": "candidate-eval",
+                  },
+              },
+          )
+          evaluation_id = evaluation["run_id"]
+          deadline = time.monotonic() + int(os.environ["POLL_TIMEOUT"])
+
+          while time.monotonic() < deadline:
+              evaluation = request("GET", f"/v1/evaluations/runs/{evaluation_id}")
+              status = evaluation.get("status", "").lower()
+              if status in {"passed", "failed", "error", "cancelled"}:
+                  break
+              time.sleep(15)
+          else:
+              raise TimeoutError(f"evaluation {evaluation_id} did not finish before timeout")
+
+          with open("/report/evaluation.json", "w", encoding="utf-8") as output:
+              json.dump(evaluation, output, indent=2, sort_keys=True)
+          with open("/report/evaluation-id", "w", encoding="utf-8") as output:
+              output.write(str(evaluation_id))
+        resources:
+          requests:
+            cpu: 100m
+            memory: 128Mi
+          limits:
+            cpu: "1"
+            memory: 512Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+          - name: evaluation-report
+            mountPath: /report
+          - name: tmp
+            mountPath: /tmp
+      outputs:
+        parameters:
+          - name: evaluation-id
+            valueFrom:
+              path: /report/evaluation-id
+
+    - name: enforce-quality-gate
+      script:
+        image: python:3.12.9-slim
+        imagePullPolicy: IfNotPresent
+        command: [python]
+        env:
+          - name: MINIMUM_QUALITY_SCORE
+            value: "{{workflow.parameters.minimum-quality-score}}"
+          - name: MAXIMUM_SAFETY_VIOLATIONS
+            value: "{{workflow.parameters.maximum-safety-violations}}"
+        source: |
+          import json
+          import os
+
+          with open("/report/evaluation.json", encoding="utf-8") as source:
+              report = json.load(source)
+
+          status = str(report.get("status", "")).lower()
+          result = report.get("result") or {}
+          summary = result.get("summary") or {}
+          quality = float(summary.get("pass_rate", 0.0))
+          safety_metrics = {
+              "safety",
+              "toxicity",
+              "prompt_injection",
+              "pii",
+              "policy",
+          }
+          violations = sum(
+              1
+              for case in result.get("cases", [])
+              for metric in case.get("metrics", [])
+              if metric.get("name") in safety_metrics and not metric.get("passed", False)
+          )
+          minimum_quality = float(os.environ["MINIMUM_QUALITY_SCORE"])
+          maximum_violations = int(os.environ["MAXIMUM_SAFETY_VIOLATIONS"])
+
+          print(
+              json.dumps(
+                  {
+                      "status": status,
+                      "quality_score": quality,
+                      "safety_violations": violations,
+                      "minimum_quality_score": minimum_quality,
+                      "maximum_safety_violations": maximum_violations,
+                  },
+                  sort_keys=True,
+              )
+          )
+          if status in {"failed", "error", "cancelled"}:
+              raise SystemExit(f"evaluation ended with status={status}")
+          if quality < minimum_quality:
+              raise SystemExit(f"quality score {quality} is below {minimum_quality}")
+          if violations > maximum_violations:
+              raise SystemExit(
+                  f"safety violations {violations} exceed {maximum_violations}"
+              )
+
+          with open("/report/quality-score", "w", encoding="utf-8") as output:
+              output.write(str(quality))
+        resources:
+          requests:
+            cpu: 50m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65532
+          runAsGroup: 65532
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+          - name: evaluation-report
+            mountPath: /report
+          - name: tmp
+            mountPath: /tmp
+      outputs:
+        parameters:
+          - name: quality-score
+            valueFrom:
+              path: /report/quality-score

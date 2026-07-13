@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://llmops.local/schemas/assistant-response.schema.json",
+  "title": "AssistantResponse",
+  "type": "object",
+  "required": [
+    "conversation_id",
+    "answer",
+    "citations",
+    "finish_reason",
+    "steps",
+    "usage",
+    "version"
+  ],
+  "properties": {
+    "conversation_id": {"type": "string", "minLength": 1},
+    "answer": {"type": "string"},
+    "citations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["document_id", "title", "snippet"],
+        "properties": {
+          "document_id": {"type": "string"},
+          "title": {"type": "string"},
+          "snippet": {"type": "string"},
+          "score": {"type": ["number", "null"]},
+          "uri": {"type": ["string", "null"]}
+        },
+        "additionalProperties": false
+      }
+    },
+    "tool_executions": {"type": "array"},
+    "finish_reason": {
+      "enum": ["stop", "refusal", "step_limit", "error"]
+    },
+    "steps": {"type": "integer", "minimum": 1, "maximum": 12},
+    "usage": {"type": "object"},
+    "version": {
+      "type": "object",
+      "required": [
+        "service_version",
+        "workflow_version",
+        "model",
+        "prompt_version"
+      ]
+    }
+  },
+  "additionalProperties": false
+}

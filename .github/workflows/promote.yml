@@ -1,0 +1,237 @@
+name: Record Promotion Intent
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Signed compound release tag to promote
+        required: true
+        type: string
+      environment:
+        description: Target environment protected by GitHub Environment rules
+        required: true
+        type: choice
+        options:
+          - development
+          - staging
+          - production
+      change_ticket:
+        description: Change or incident ticket; required for production
+        required: false
+        type: string
+      reason:
+        description: Short reason for this promotion
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  deployments: write
+  id-token: write
+
+concurrency:
+  group: promotion-${{ inputs.environment }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  promote:
+    name: Verify and record ${{ inputs.environment }} intent
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    env:
+      CHANGE_TICKET: ${{ inputs.change_ticket }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      PROMOTION_REASON: ${{ inputs.reason }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      TARGET_ENVIRONMENT: ${{ inputs.environment }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    steps:
+      - name: Require the default-branch workflow
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" != "refs/heads/${DEFAULT_BRANCH}" ]]; then
+            echo "::error::Dispatch promotions from ${DEFAULT_BRANCH}, not ${GITHUB_REF}"
+            exit 1
+          fi
+          if [[ ! "${RELEASE_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::release_tag must be a semantic version prefixed with v"
+            exit 1
+          fi
+          if [[ "${TARGET_ENVIRONMENT}" == "production" && -z "${CHANGE_TICKET}" ]]; then
+            echo "::error::production promotions require a change_ticket"
+            exit 1
+          fi
+
+      - name: Download signed release manifest
+        run: |
+          set -euo pipefail
+          release_dir="${RUNNER_TEMP}/release"
+          mkdir -p "${release_dir}"
+          gh release download "${RELEASE_TAG}" \
+            --pattern "release-manifest.json" \
+            --pattern "release-manifest.sigstore.json" \
+            --dir "${release_dir}"
+          test -s "${release_dir}/release-manifest.json"
+          test -s "${release_dir}/release-manifest.sigstore.json"
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+        with:
+          cosign-release: v3.1.1
+
+      - name: Verify release identity
+        run: |
+          set -euo pipefail
+          release_dir="${RUNNER_TEMP}/release"
+          identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@refs/heads/${DEFAULT_BRANCH}"
+          cosign verify-blob \
+            --bundle "${release_dir}/release-manifest.sigstore.json" \
+            --certificate-identity "${identity}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "${release_dir}/release-manifest.json"
+
+      - name: Build immutable promotion intent
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import re
+          from datetime import UTC, datetime
+          from pathlib import Path
+
+          release_path = Path(os.environ["RUNNER_TEMP"]) / "release" / "release-manifest.json"
+          release_bytes = release_path.read_bytes()
+          manifest = json.loads(release_bytes)
+          tag = os.environ["RELEASE_TAG"]
+          target = os.environ["TARGET_ENVIRONMENT"]
+          ticket = os.environ.get("CHANGE_TICKET", "").strip()
+          reason = os.environ["PROMOTION_REASON"].strip()
+
+          if manifest.get("schema_version") != "llmops.dev/release/v1":
+              raise SystemExit("unsupported compound release schema")
+          if str(manifest.get("version")) != tag.removeprefix("v"):
+              raise SystemExit("release tag and manifest version differ")
+          if not re.fullmatch(r"[0-9a-f]{40}", str(manifest.get("source_commit", ""))):
+              raise SystemExit("manifest source_commit is invalid")
+          if not reason or len(reason) > 200:
+              raise SystemExit("reason must contain 1 to 200 characters")
+          if len(ticket) > 128:
+              raise SystemExit("change_ticket must not exceed 128 characters")
+
+          digest = re.compile(r"^sha256:[0-9a-f]{64}$")
+          application = manifest.get("application_image") or {}
+          if not digest.fullmatch(str(application.get("digest", ""))):
+              raise SystemExit("application image digest is invalid")
+          evaluations = manifest.get("evaluations") or []
+          if not evaluations or not all(item.get("passed") is True for item in evaluations):
+              raise SystemExit("release does not contain passing evaluation evidence")
+
+          images = [f"{application['uri']}@{application['digest']}"]
+          for tool in manifest.get("tools", []):
+              server_image = tool.get("server_image") or {}
+              if not digest.fullmatch(str(server_image.get("digest", ""))):
+                  raise SystemExit(f"tool {tool.get('name', '<unknown>')} has an invalid digest")
+              images.append(f"{server_image['uri']}@{server_image['digest']}")
+
+          intent = {
+              "schema_version": "llmops.dev/promotion/v1",
+              "release_tag": tag,
+              "release_manifest_sha256": hashlib.sha256(release_bytes).hexdigest(),
+              "source_commit": manifest["source_commit"],
+              "target_environment": target,
+              "images": images,
+              "change_ticket": ticket or None,
+              "reason": reason,
+              "requested_by": os.environ["GITHUB_ACTOR"],
+              "requested_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "workflow_run_id": os.environ["GITHUB_RUN_ID"],
+          }
+
+          promotion_dir = Path(os.environ["RUNNER_TEMP"]) / "promotion"
+          promotion_dir.mkdir(parents=True, exist_ok=True)
+          intent_path = promotion_dir / "promotion-intent.json"
+          intent_path.write_text(
+              json.dumps(intent, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n",
+              encoding="utf-8",
+          )
+          deployment = {
+              "ref": manifest["source_commit"],
+              "task": "deploy",
+              "auto_merge": False,
+              "required_contexts": [],
+              "environment": target,
+              "description": f"Promote signed release {tag}",
+              "payload": intent,
+              "transient_environment": target == "development",
+              "production_environment": target == "production",
+          }
+          (promotion_dir / "deployment-request.json").write_text(
+              json.dumps(deployment, ensure_ascii=False, separators=(",", ":")) + "\n",
+              encoding="utf-8",
+          )
+          PY
+
+      - name: Sign and verify promotion intent
+        run: |
+          set -euo pipefail
+          promotion_dir="${RUNNER_TEMP}/promotion"
+          identity="https://github.com/${GITHUB_REPOSITORY}/.github/workflows/promote.yml@refs/heads/${DEFAULT_BRANCH}"
+          cosign sign-blob --yes \
+            --bundle "${promotion_dir}/promotion-intent.sigstore.json" \
+            "${promotion_dir}/promotion-intent.json"
+          cosign verify-blob \
+            --bundle "${promotion_dir}/promotion-intent.sigstore.json" \
+            --certificate-identity "${identity}" \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "${promotion_dir}/promotion-intent.json"
+          (
+            cd "${promotion_dir}"
+            sha256sum promotion-intent.json promotion-intent.sigstore.json > SHA256SUMS
+          )
+
+      - name: Record queued GitHub deployment
+        id: deployment
+        run: |
+          set -euo pipefail
+          promotion_dir="${RUNNER_TEMP}/promotion"
+          deployment_id="$(
+            gh api \
+              --method POST \
+              "repos/${GITHUB_REPOSITORY}/deployments" \
+              --input "${promotion_dir}/deployment-request.json" \
+              --jq ".id"
+          )"
+          gh api \
+            --method POST \
+            "repos/${GITHUB_REPOSITORY}/deployments/${deployment_id}/statuses" \
+            -f state=queued \
+            -f description="Awaiting the credential-free GitOps reconciler"
+          echo "id=${deployment_id}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "### Promotion intent recorded"
+            echo
+            echo "- Release: \`${RELEASE_TAG}\`"
+            echo "- Environment: \`${TARGET_ENVIRONMENT}\`"
+            echo "- Deployment record: \`${deployment_id}\`"
+            echo
+            echo "No cluster credential was used; this workflow records signed intent only."
+          } >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Upload signed promotion evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: promotion-${{ inputs.environment }}-${{ inputs.release_tag }}-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/promotion/promotion-intent.json
+            ${{ runner.temp }}/promotion/promotion-intent.sigstore.json
+            ${{ runner.temp }}/promotion/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30

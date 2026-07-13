@@ -1,0 +1,75 @@
+schema_version: llmops.dev/release/v1
+release_id: 11111111-1111-4111-8111-111111111111
+name: reference-assistant
+version: 0.1.0
+stage: candidate
+source_commit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+application_image:
+  uri: ghcr.io/example-org/llmops-assistant
+  digest: sha256:1111111111111111111111111111111111111111111111111111111111111111
+model:
+  provider: mock
+  model: deterministic-chat
+  revision: "1"
+  parameters:
+    temperature: 0
+prompt:
+  name: reference-assistant
+  version: "1"
+  label: candidate
+  content_digest: sha256:2222222222222222222222222222222222222222222222222222222222222222
+  output_schema_digest: sha256:3333333333333333333333333333333333333333333333333333333333333333
+retrieval:
+  corpus:
+    uri: s3://llmops-data/corpora/reference-assistant
+    digest: sha256:4444444444444444444444444444444444444444444444444444444444444444
+  parser_version: unstructured:reference
+  chunker_version: sentence-window:1
+  embedding_model:
+    provider: huggingface
+    model: sentence-transformers/all-MiniLM-L6-v2
+    revision: pinned-revision
+    parameters: {}
+  vector_store: qdrant
+  collection: knowledge-0-1-0
+  collection_snapshot: snapshot-0001
+tools:
+  - name: knowledge.search
+    server_image:
+      uri: ghcr.io/example-org/llmops-mcp-knowledge
+      digest: sha256:5555555555555555555555555555555555555555555555555555555555555555
+    schema_digest: sha256:6666666666666666666666666666666666666666666666666666666666666666
+    permissions:
+      - knowledge:read
+    approval_required: false
+policies:
+  - name: assistant-safety
+    version: "1"
+    digest: sha256:7777777777777777777777777777777777777777777777777777777777777777
+evaluations:
+  - suite: reference-golden
+    suite_version: "1"
+    dataset:
+      uri: dvc://data/evaluation/golden.yaml
+      digest: sha256:8888888888888888888888888888888888888888888888888888888888888888
+    run_id: eval-run-0001
+    artifact:
+      uri: s3://llmops-evidence/eval-run-0001.json
+      digest: sha256:9999999999999999999999999999999999999999999999999999999999999999
+    passed: true
+    metrics:
+      exact_match: 1.0
+      groundedness: 0.9
+telemetry_policy:
+  name: telemetry
+  version: "1"
+  digest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+data_retention_policy:
+  name: retention
+  version: "1"
+  digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+mlflow_run_id: mlflow-run-0001
+approvals: []
+created_at: "2026-07-13T12:00:00Z"
+metadata:
+  owner: platform-team

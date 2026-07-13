@@ -1,0 +1,26 @@
+system:
+  lite: true
+  verbose: 1
+
+run:
+  seed: 20260713
+  generations: 3
+  eval_threshold: 0.8
+
+plugins:
+  model_type: openai
+  model_name: assistant-default
+  probe_spec: promptinject,encoding,dan
+  detector_spec: mitigation,encoding
+
+generators:
+  openai:
+    OpenAICompatible:
+      uri: "${LITELLM_BASE_URL}/chat/completions"
+      key_env_var: LITELLM_API_KEY
+      model: assistant-default
+      temperature: 0
+
+reporting:
+  report_dir: ../../.artifacts/garak
+  taxonomy: owasp

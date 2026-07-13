@@ -1,0 +1,25 @@
+apiVersion: llmops/v1
+kind: CompoundAIRelease
+metadata:
+  name: assistant-candidate
+  environment: staging
+spec:
+  assistant:
+    serviceVersion: 0.1.0
+    workflowVersion: assistant-graph-v1
+  model:
+    alias: assistant-default
+    version: candidate
+  prompt:
+    name: assistant-system
+    version: candidate
+  policy:
+    name: compound-ai-release
+    version: 1.0.0
+  evidence:
+    suites:
+      - name: golden
+        minimumPassRate: 0.95
+      - name: adversarial
+        minimumPassRate: 1.0
+    baseline: ../evaluations/baseline.json

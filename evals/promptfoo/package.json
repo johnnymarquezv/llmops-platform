@@ -1,0 +1,15 @@
+{
+  "name": "llmops-prompt-evaluations",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "eval": "promptfoo eval -c promptfooconfig.yaml",
+    "validate": "promptfoo validate -c promptfooconfig.yaml"
+  },
+  "engines": {
+    "node": "^20.20.0 || >=22.22.0"
+  },
+  "devDependencies": {
+    "promptfoo": "^0.121.18"
+  }
+}

@@ -1,0 +1,210 @@
+name: Promptfoo Evals
+
+on:
+  pull_request:
+    paths:
+      - "evals/**"
+      - "prompts/**"
+      - "policies/**"
+      - "config/litellm/**"
+      - "services/assistant/**"
+      - "services/mcp/**"
+      - ".github/workflows/promptfoo-evals.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "evals/**"
+      - "prompts/**"
+      - "policies/**"
+      - "config/litellm/**"
+      - "services/assistant/**"
+      - "services/mcp/**"
+      - ".github/workflows/promptfoo-evals.yml"
+  workflow_dispatch:
+    inputs:
+      config:
+        description: Promptfoo config beneath evals/promptfoo
+        required: true
+        default: evals/promptfoo/promptfooconfig.yaml
+        type: string
+      max_cases:
+        description: Maximum test cases selected from the suite
+        required: true
+        default: "25"
+        type: choice
+        options:
+          - "10"
+          - "25"
+          - "50"
+      max_concurrency:
+        description: Maximum simultaneous provider calls
+        required: true
+        default: "2"
+        type: choice
+        options:
+          - "1"
+          - "2"
+          - "4"
+      max_eval_minutes:
+        description: Hard Promptfoo evaluation deadline
+        required: true
+        default: "10"
+        type: choice
+        options:
+          - "5"
+          - "10"
+          - "15"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promptfoo-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  bounds:
+    name: Validate evaluation bounds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      config: ${{ steps.validate.outputs.config }}
+      max-cases: ${{ steps.validate.outputs.max-cases }}
+      max-concurrency: ${{ steps.validate.outputs.max-concurrency }}
+      max-eval-ms: ${{ steps.validate.outputs.max-eval-ms }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Validate paths and limits
+        id: validate
+        env:
+          REQUESTED_CONFIG: ${{ github.event_name == 'workflow_dispatch' && inputs.config || 'evals/promptfoo/promptfooconfig.yaml' }}
+          REQUESTED_CASES: ${{ github.event_name == 'workflow_dispatch' && inputs.max_cases || '25' }}
+          REQUESTED_CONCURRENCY: ${{ github.event_name == 'workflow_dispatch' && inputs.max_concurrency || '2' }}
+          REQUESTED_MINUTES: ${{ github.event_name == 'workflow_dispatch' && inputs.max_eval_minutes || '10' }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+
+          workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          allowed = (workspace / "evals" / "promptfoo").resolve()
+          candidate = (workspace / os.environ["REQUESTED_CONFIG"]).resolve()
+
+          if not candidate.is_relative_to(allowed):
+              raise SystemExit("Promptfoo config must remain beneath evals/promptfoo")
+          if candidate.suffix not in {".yaml", ".yml", ".json"}:
+              raise SystemExit("Promptfoo config must be YAML or JSON")
+          if not candidate.is_file():
+              raise SystemExit(f"Promptfoo config does not exist: {candidate.relative_to(workspace)}")
+
+          cases = int(os.environ["REQUESTED_CASES"])
+          concurrency = int(os.environ["REQUESTED_CONCURRENCY"])
+          minutes = int(os.environ["REQUESTED_MINUTES"])
+          if not 1 <= cases <= 50:
+              raise SystemExit("max_cases must be between 1 and 50")
+          if not 1 <= concurrency <= 4:
+              raise SystemExit("max_concurrency must be between 1 and 4")
+          if not 1 <= minutes <= 15:
+              raise SystemExit("max_eval_minutes must be between 1 and 15")
+
+          output = Path(os.environ["GITHUB_OUTPUT"])
+          with output.open("a", encoding="utf-8") as stream:
+              stream.write(f"config={candidate.relative_to(workspace).as_posix()}\n")
+              stream.write(f"max-cases={cases}\n")
+              stream.write(f"max-concurrency={concurrency}\n")
+              stream.write(f"max-eval-ms={minutes * 60_000}\n")
+          PY
+
+      - name: Install Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "22.22.0"
+
+      - name: Install pinned Promptfoo
+        run: npm install --global promptfoo@0.121.18
+
+      - name: Validate Promptfoo configuration
+        env:
+          ASSISTANT_URL: http://127.0.0.1
+          EVAL_CONFIG: ${{ steps.validate.outputs.config }}
+          PROMPTFOO_DISABLE_REMOTE_GENERATION: "true"
+          PROMPTFOO_DISABLE_TELEMETRY: "1"
+        run: promptfoo validate config --config "${EVAL_CONFIG}"
+
+  evaluate:
+    name: Run bounded evaluation
+    if: github.event_name != 'pull_request'
+    needs: bounds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: llm-evaluation
+    env:
+      CI: "true"
+      PROMPTFOO_DISABLE_TELEMETRY: "1"
+      PROMPTFOO_DISABLE_REMOTE_GENERATION: "true"
+      PROMPTFOO_ASSERTIONS_MAX_CONCURRENCY: ${{ needs.bounds.outputs.max-concurrency }}
+      PROMPTFOO_EVAL_TIMEOUT_MS: "60000"
+      PROMPTFOO_MAX_EVAL_TIME_MS: ${{ needs.bounds.outputs.max-eval-ms }}
+      ASSISTANT_URL: ${{ secrets.ASSISTANT_EVAL_URL }}
+      LLMOPS_ASSISTANT_API_KEY: ${{ secrets.ASSISTANT_EVAL_API_KEY }}
+      LITELLM_API_KEY: ${{ secrets.LITELLM_EVAL_API_KEY }}
+      OPENAI_API_KEY: ${{ secrets.LITELLM_EVAL_API_KEY }}
+      OPENAI_BASE_URL: ${{ secrets.LITELLM_EVAL_BASE_URL }}
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install Node.js
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "22.22.0"
+
+      - name: Install pinned Promptfoo
+        run: npm install --global promptfoo@0.121.18
+
+      - name: Run evaluation
+        env:
+          EVAL_CONFIG: ${{ needs.bounds.outputs.config }}
+          MAX_CASES: ${{ needs.bounds.outputs.max-cases }}
+          MAX_CONCURRENCY: ${{ needs.bounds.outputs.max-concurrency }}
+        run: |
+          set -euo pipefail
+          result_dir="${RUNNER_TEMP}/promptfoo-results"
+          state_dir="${RUNNER_TEMP}/promptfoo-state"
+          mkdir -p "${result_dir}" "${state_dir}"
+          export PROMPTFOO_CONFIG_DIR="${state_dir}"
+          export PROMPTFOO_CACHE_PATH="${state_dir}/cache"
+
+          promptfoo eval \
+            --config "${EVAL_CONFIG}" \
+            --filter-first-n "${MAX_CASES}" \
+            --max-concurrency "${MAX_CONCURRENCY}" \
+            --delay 250 \
+            --no-cache \
+            --no-share \
+            --no-progress-bar \
+            --no-table \
+            --output "${result_dir}/results.json" \
+            --output "${result_dir}/report.html"
+
+      - name: Upload evaluation evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: promptfoo-evidence-${{ github.run_id }}
+          path: ${{ runner.temp }}/promptfoo-results
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,15 @@
+# Reference versions for accelerator-specific training images. The repository's
+# default trainer target resolves CPU-only PyTorch for safe CI and local validation;
+# production builders must install the same torch version from a compatible
+# CUDA/ROCm index and attest the resulting image.
+accelerate==1.14.0
+boto3==1.41.5
+datasets==5.0.0
+mlflow==3.14.0
+peft==0.19.1
+pyyaml==6.0.3
+s3fs==2025.3.0
+sentencepiece==0.2.2
+torch==2.13.0
+transformers==5.13.1
+trl==0.29.1

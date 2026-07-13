@@ -1,0 +1,43 @@
+[project]
+name = "llmops-evaluator"
+version = "0.1.0"
+description = "Asynchronous LLM quality and safety evaluator"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "celery[redis]",
+  "httpx",
+  "jsonschema",
+  "langfuse",
+  "llmops-contracts",
+  "prometheus-client",
+  "pydantic",
+  "pydantic-settings",
+  "pyyaml",
+]
+
+[project.optional-dependencies]
+ragas = [
+  "langchain-community<0.4",
+  "ragas>=0.4.3",
+]
+garak = [
+  "garak>=0.15.1",
+]
+
+[project.scripts]
+llmops-evaluator = "llmops_evaluator.worker:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv.sources]
+llmops-contracts = { workspace = true }
+
+[tool.uv]
+conflicts = [
+  [
+    { extra = "ragas" },
+    { extra = "garak" },
+  ],
+]

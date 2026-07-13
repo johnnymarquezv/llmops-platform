@@ -1,0 +1,17 @@
+[project]
+name = "llmops-mcp-knowledge"
+version = "0.1.0"
+description = "Read-only knowledge MCP server"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "httpx",
+  "mcp",
+  "pydantic-settings",
+]
+
+[project.scripts]
+llmops-mcp-knowledge = "llmops_mcp_knowledge.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"

@@ -1,0 +1,62 @@
+mode: dpo
+seed: 42
+
+model:
+  name_or_path: /models/assistant-sft
+  revision: main
+  trust_remote_code: false
+  torch_dtype: bfloat16
+
+dataset:
+  path: json
+  train_files:
+    - s3://llmops-datasets/assistant/dpo/train.jsonl
+  eval_files:
+    - s3://llmops-datasets/assistant/dpo/eval.jsonl
+  prompt_field: prompt
+  chosen_field: chosen
+  rejected_field: rejected
+  num_proc: 4
+
+training:
+  output_dir: /outputs/assistant-dpo
+  num_train_epochs: 1
+  per_device_train_batch_size: 1
+  per_device_eval_batch_size: 1
+  gradient_accumulation_steps: 16
+  learning_rate: 0.000005
+  warmup_ratio: 0.1
+  weight_decay: 0.01
+  logging_steps: 10
+  eval_steps: 100
+  save_steps: 100
+  save_total_limit: 2
+  max_length: 4096
+  max_prompt_length: 2048
+  beta: 0.1
+  loss_type: sigmoid
+  gradient_checkpointing: true
+  bf16: true
+  tf32: true
+
+peft:
+  enabled: true
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: none
+  task_type: CAUSAL_LM
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+
+mlflow:
+  tracking_uri: http://mlflow:5000
+  experiment_name: assistant-training
+  run_name: mistral-7b-dpo
+  registered_model_name: assistant
+  tags:
+    pipeline: transformers-trl-peft
+    training_stage: dpo

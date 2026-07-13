@@ -1,0 +1,60 @@
+mode: sft
+seed: 42
+
+model:
+  name_or_path: mistralai/Mistral-7B-Instruct-v0.3
+  revision: main
+  trust_remote_code: false
+  torch_dtype: bfloat16
+
+dataset:
+  path: json
+  train_files:
+    - s3://llmops-datasets/assistant/sft/train.jsonl
+  eval_files:
+    - s3://llmops-datasets/assistant/sft/eval.jsonl
+  text_field: text
+  num_proc: 4
+
+training:
+  output_dir: /outputs/assistant-sft
+  num_train_epochs: 2
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
+  gradient_accumulation_steps: 8
+  learning_rate: 0.0002
+  warmup_ratio: 0.03
+  weight_decay: 0.01
+  logging_steps: 10
+  eval_steps: 100
+  save_steps: 100
+  save_total_limit: 2
+  max_seq_length: 4096
+  gradient_checkpointing: true
+  bf16: true
+  tf32: true
+
+peft:
+  enabled: true
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: none
+  task_type: CAUSAL_LM
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+mlflow:
+  tracking_uri: http://mlflow:5000
+  experiment_name: assistant-training
+  run_name: mistral-7b-sft
+  registered_model_name: assistant-sft
+  tags:
+    pipeline: transformers-trl-peft
+    training_stage: sft

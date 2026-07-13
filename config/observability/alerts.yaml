@@ -1,0 +1,44 @@
+groups:
+  - name: llmops-availability
+    rules:
+      - alert: LLMOpsTargetDown
+        expr: up{job="kubernetes-pods"} == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "LLMOps target {{ $labels.service }} is unavailable"
+          description: "Prometheus has failed to scrape {{ $labels.pod }} for five minutes."
+
+      - alert: LLMOpsTelemetryExportFailures
+        expr: rate(otelcol_exporter_send_failed_spans_total[5m]) > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "OpenTelemetry trace export is failing"
+          description: "The collector is dropping or failing to export traces."
+
+      - alert: LLMOpsTelemetryQueueNearCapacity
+        expr: |
+          otelcol_exporter_queue_size
+          /
+          clamp_min(otelcol_exporter_queue_capacity, 1)
+          > 0.8
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "OpenTelemetry exporter queue is near capacity"
+          description: "An exporter queue has remained above 80% utilization."
+
+  - name: llmops-resources
+    rules:
+      - alert: LLMOpsContainerRestarting
+        expr: increase(kube_pod_container_status_restarts_total{namespace=~"llmops.*"}[15m]) > 2
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Container {{ $labels.container }} is restarting"
+          description: "The container restarted more than twice in fifteen minutes."
